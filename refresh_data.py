@@ -26,7 +26,7 @@ Each source is fetched on its own. If one fails, its last good data is kept, the
 listed under "warnings" in the file, and the script exits with status 1 once everything else is
 written, so the scheduled workflow flags it.
 """
-import argparse, html, json, re, sys, unicodedata, urllib.request
+import argparse, html, http.cookiejar, json, re, sys, unicodedata, urllib.parse, urllib.request
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -199,11 +199,32 @@ def refresh_league(league_id):
 
 # ---------- Football values: KeepTradeCut + Dynasty Daddy ----------
 
-def parse_ktc(page):
+def fetch_ktc():
+    """KeepTradeCut's dynasty player list, read the way its rankings page reads it.
+
+    Until Nov 2026 the page embedded the list in a <script id="ktc-players"> block. Now the page names a
+    data version (`playersVersion`) and its script loads `/dynasty-rankings/player-pool?v=<version>&sr=2`,
+    keeping the page's load-balancer cookies so the same server answers. Both are handled."""
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+    def fetch(url, referer=None):
+        headers = {"User-Agent": UA, "Accept": "*/*"}
+        if referer:
+            headers["Referer"] = referer
+        with opener.open(urllib.request.Request(url, headers=headers), timeout=120) as r:
+            return r.read().decode("utf-8", "ignore")
+
+    page = fetch(KTC_URL)
     m = re.search(r'<script[^>]*id="ktc-players"[^>]*>(.*?)</script>', page, re.S)
-    if not m:
-        raise ValueError("KeepTradeCut page has no ktc-players data block; the layout may have changed")
-    rows = json.loads(html.unescape(m.group(1)))
+    if m:
+        rows = json.loads(html.unescape(m.group(1)))
+    else:
+        v = re.search(r"playersVersion\s*=\s*'([^']+)'", page)
+        if not v:
+            raise ValueError("KeepTradeCut page has neither a ktc-players block nor a playersVersion; the layout may have changed")
+        base = KTC_URL.split("?")[0]
+        rows = json.loads(fetch(f"{base}/player-pool?v={urllib.parse.quote(v.group(1))}&sr=2", referer=base))
     return [r for r in rows if r.get("position") in OFFENSE]
 
 
@@ -252,7 +273,7 @@ def refresh_values(players):
     # KeepTradeCut, straight from its rankings page. Dynasty Daddy's KTC market is the fallback.
     ktc = None
     try:
-        rows = parse_ktc(get(KTC_URL, as_json=False))
+        rows = fetch_ktc()
         if len(rows) < 300:
             raise ValueError(f"only {len(rows)} offensive players parsed")
         # Dynasty Daddy knows each KTC player's Sleeper id; use it before matching by name.

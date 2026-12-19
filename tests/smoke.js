@@ -293,5 +293,10 @@ for (const home of window.HOME_LEAGUES) {
   });
 }
 
+test("performance scorecard: ranks, eligibility and leakage guards", () => require("./performance.js"));
+test("team action cards render in both sports and handle missing data", () => {
+  require("node:child_process").execFileSync(process.execPath, [path.join(__dirname, "actions.js")], { stdio: "pipe", timeout: 20000 });
+});
+
 console.log(failures ? `\n${failures} failed` : "\nall passed");
 process.exit(failures ? 1 : 0);

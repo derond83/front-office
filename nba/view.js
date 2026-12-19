@@ -50,10 +50,10 @@
     const opts = () => ({ ...A.DEFAULTS, ...(ctx.store.get("options", {}) || {}) });
     const matchupMode = () => (opts().matchupMode === "all" ? "all" : "lockin");
     let result;
-    // Trades take a moment to search; only when the Trades tab is open.
+    // Search trades only for the Team action cards and the Trades tab.
     const keeper = window.HB_KEEPER || null;
     const analyze = () => (result = A.analyze(ctx.data, rankings.players, ctx.rosterId,
-      { ...opts(), locked: [...locked], trades: ctx.tab === "trades", keeper: keeper ? keeper.players : null }));
+      { ...opts(), locked: [...locked], trades: ["team", "trades"].includes(ctx.tab), keeper: keeper ? keeper.players : null }));
     analyze();
     const scoring = ctx.data.league.scoring_settings || {};
     const pointsLeague = !!(scoring.pts || scoring.reb || scoring.ast);
@@ -303,17 +303,21 @@
       </footer>`;
     }
 
-    const tabBody = () => (ctx.tab === "team" ? `${positionsHtml()}${playersTab()}` : ctx.tab === "trades" ? tradesTab()
+    const tabBody = () => (ctx.tab === "team" ? `${DH.actionsHtml(ctx, {
+      lineup: tabs.some((t) => t.id === "matchup") && !ctx.teamGuessed ? matchupHtml(true) : "", lineupTitle: matchupMode() === "lockin" ? "Start / sit / lock" : "Start / sit",
+      draft: tabs.some((t) => t.id === "draft"), inSeason: tabs.some((t) => t.id === "matchup"), moves: result.moves, trades: result.trades, info: result.info,
+      formatTrade: (v) => Math.round(v).toLocaleString(),
+    })}${positionsHtml()}${playersTab()}` : ctx.tab === "trades" ? tradesTab()
       : ctx.tab === "league" ? leagueTab() : ctx.tab === "settings" ? settingsTab() : ctx.tab === "draft" ? draftHtml()
       : ctx.tab === "matchup" ? matchupHtml() : movesHtml());
-    function matchupHtml() {
+    function matchupHtml(compact = false) {
       const pos = (id) => (ctx.data.players[id] && ctx.data.players[id].fantasy_positions) || [];
       const groups = (id) => [...new Set(pos(id).map((x) => A.POS_GROUP[x]).filter(Boolean))];
       const fits = (id, slot) => pos(id).some((g) => (SLOT_POS[slot] || []).includes(g));
       // Sleeper basketball leagues score Lock-In by default (one game per slot per week).
-      if (matchupMode() === "lockin") return DH.lockinHtml(ctx, { chips: posChips, groupsOf: groups, fits, cushion: Number(opts().lockCushion) || 0, goal: opts().lockGoal === "points" ? "points" : "win" });
+      if (matchupMode() === "lockin") return DH.lockinHtml(ctx, { compact, chips: posChips, groupsOf: groups, fits, cushion: Number(opts().lockCushion) || 0, goal: opts().lockGoal === "points" ? "points" : "win" });
       return DH.matchupHtml(ctx, {
-        sport: "nba", chips: posChips, groupsOf: groups,
+        sport: "nba", compact, chips: posChips, groupsOf: groups,
         fits: (id, slot) => pos(id).some((g) => (SLOT_POS[slot] || []).includes(g)),
         spread: (pts) => (pts > 0 ? 0.18 * pts + 3 : 0),
         note: "Every game counts: a player's week is the sum of his games, so more games count",

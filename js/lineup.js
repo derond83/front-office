@@ -6,6 +6,12 @@
   // How much of a player's projection to count by injury designation.
   const AVAILABLE = { Out: 0, IR: 0, Sus: 0, PUP: 0, NA: 0, DNR: 0, COV: 0, Doubtful: 0.25, Questionable: 0.85 };
 
+  const NFL_SLOTS = {
+    QB: ["QB"], RB: ["RB"], WR: ["WR"], TE: ["TE"], K: ["K"], DEF: ["DEF"],
+    FLEX: ["RB", "WR", "TE"], WRRB_FLEX: ["RB", "WR"], REC_FLEX: ["WR", "TE"], SUPER_FLEX: ["QB", "RB", "WR", "TE"],
+    DL: ["DL"], LB: ["LB"], DB: ["DB"], IDP_FLEX: ["DL", "LB", "DB"],
+  };
+
   /** Projected fantasy points: projected stats scored with the league's settings. */
   function score(stats, scoring) {
     let pts = 0;
@@ -99,7 +105,7 @@
     return { me, them, changes, emptySlots: empty, winProb, winProbCurrent, rows };
   }
 
-  const api = { score, optimize, matchup, AVAILABLE };
+  const api = { score, optimize, matchup, AVAILABLE, NFL_SLOTS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.LineupEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

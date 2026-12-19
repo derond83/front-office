@@ -11,12 +11,6 @@
   const TABS = [{ id: "team", label: "Team" }, { id: "league", label: "League" }, { id: "moves", label: "Moves" },
     { id: "trades", label: "Trades" }, { id: "draft", label: "Draft" }, { id: "matchup", label: "Matchup" },
     { id: "settings", label: "Settings", icon: "gear" }];
-  // Which Sleeper positions can fill each starting slot (for the Matchup tab).
-  const SLOT_POS = {
-    QB: ["QB"], RB: ["RB"], WR: ["WR"], TE: ["TE"], K: ["K"], DEF: ["DEF"],
-    FLEX: ["RB", "WR", "TE"], WRRB_FLEX: ["RB", "WR"], REC_FLEX: ["WR", "TE"], SUPER_FLEX: ["QB", "RB", "WR", "TE"],
-    DL: ["DL"], LB: ["LB"], DB: ["DB"], IDP_FLEX: ["DL", "LB", "DB"],
-  };
   const TRADE_KNOBS = {
     tradeMinValue: { label: "Value-only trades", min: 0.05, max: 0.4, step: 0.01, fmt: (v) => `+${Math.round(v * 100)}% or more`,
       help: "When a trade doesn't improve your starters, how much more value you must get back than you give. Surplus players (non-starters beyond your target at their position) count at half value." },
@@ -382,7 +376,7 @@
         const pos = (id) => (ctx.data.players[id] && ctx.data.players[id].fantasy_positions) || (/^[A-Z]{2,3}$/.test(id) ? ["DEF"] : []);
         return DH.matchupHtml(ctx, {
           sport: "nfl", chips: posChips, groupsOf: pos,
-          fits: (id, slot) => pos(id).some((g) => (SLOT_POS[slot] || []).includes(g)),
+          fits: (id, slot) => pos(id).some((g) => (window.LineupEngine.NFL_SLOTS[slot] || []).includes(g)),
           spread: (pts) => (pts > 0 ? 0.45 * pts + 2 : 0),
         });
       }

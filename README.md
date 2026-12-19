@@ -107,6 +107,43 @@ node tests/smoke.js
 node tests/worker.mjs
 ```
 
+## Recommendation scorecard (read-only)
+
+Run from a Git checkout with Node 22+ and internet access:
+
+    node scripts/scorecard.js --team "Your Team Name" --weeks 3
+    node tests/performance.js
+
+Use `--sport nfl` or `--sport nba` to limit the report. If the name cannot be uniquely
+matched in a bundled league, pass that league's ID and your roster ID explicitly:
+`--league ID --roster ID`. A shallow checkout only has the history it was given;
+`git fetch --deepen=100 origin main` can make more pregame snapshots available.
+
+- **Head-to-head (both sports):** weekly score-based W–L–T versus the scheduled opponent. This does not apply league-specific tiebreak rules.
+- **League strength (both sports):** weekly rank, all-play record against every
+  other team, points above/below the league median, and the gap to first. The
+  all-play rate gives half a win for a tie. Zeroes and ties are not head-to-head
+  tiebreak rules; this is score-based comparison, not the standings.
+- **NFL model replay:** verified completed regular-season weeks only. The roster
+  snapshot, projections and Git revision all have to predate the week's first
+  game. Compare the app's injury-adjusted lineup with a projections-only lineup
+  and the starters actually recorded by Sleeper. Skip unsupported or ambiguous
+  decisions rather than treating missing player outcomes as zero. Where
+  applicable, keeping the opponent's score fixed shows whether the app replay
+  would change whether you outscored that opponent.
+- **NBA:** recorded weekly results only. NBA Lock-In needs game-by-game decision
+  timestamps and cannot be inferred from weekly totals.
+- **Limits:** the report reconstructs what the model would suggest; it does not
+  assert that advice was displayed or followed. Historical roster changes or
+  missing projections can make a week unscorable. Don't tune from a single
+  week or judge a model on the same weeks used to tune it. The runner reads
+  Sleeper matchup results and the ESPN NFL scoreboard, and writes no league
+  data or settings. Keep personal report output out of the public repository.
+
+The next learning milestone is private, opt-in decision logging and a
+walk-forward comparison against the existing model, with an untouched holdout
+before changing any recommendation logic.
+
 ## How football suggestions are made
 
 **Format.** Superflex when the league has a SUPER_FLEX slot or two QB slots. TE premium follows KeepTradeCut's guidance:

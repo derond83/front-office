@@ -293,5 +293,7 @@ for (const home of window.HOME_LEAGUES) {
   });
 }
 
+test("performance scorecard: ranks, eligibility and leakage guards", () => require("./performance.js"));
+
 console.log(failures ? `\n${failures} failed` : "\nall passed");
 process.exit(failures ? 1 : 0);

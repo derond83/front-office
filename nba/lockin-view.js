@@ -53,7 +53,7 @@
   // Coming back to the tab: reload anything stale (the rerender asks for it).
   let onScreen = null;
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && onScreen && onScreen.tab === "matchup" && document.body.contains(onScreen.el)) onScreen.rerender();
+    if (document.visibilityState === "visible" && onScreen && ["team", "matchup"].includes(onScreen.tab) && document.body.contains(onScreen.el)) onScreen.rerender();
   });
 
   /** Locks you've marked for this league and week (Sleeper only shows a lock once the player's next game starts). */
@@ -221,6 +221,14 @@
     }
     for (const d of holdNow.filter((x) => !outs.includes(x.pid))) todo.push(`<li class="todo"><span class="rec rec-hold">Hold</span><span class="todo-body">${who(d.pid)} <span class="small muted">${esc(DH.fmt.slot(slots[d.slot]))}</span>
       <span class="small">${f1(d.x)} vs target ${f1(d.target)} · ${d.left} game${d.left === 1 ? "" : "s"} left</span></span></li>`);
+    if (sp.compact) {
+      if (!myM || !Array.isArray(myM.starters) || !cache.get(mkey)?.at || !Array.isArray(wk.stats) || !(wk.schedule || []).length) {
+        return '<p class="muted">Waiting for current starters, games, or box scores. Review Lock-In in the full matchup.</p>';
+      }
+      if (!todo.length) return "<p>No lineup or Lock-In change recommended right now.</p>";
+      return `<ol class="todos action-locks">${todo.slice(0, 3).join("")}</ol>
+        <p class="small muted">${todo.length > 3 ? `${todo.length - 3} more in the full matchup. ` : ""}Make the change in Sleeper. Lock decisions are time-sensitive.</p>`;
+    }
     const checklist = `<section class="card section checklist"><div class="section-head"><h2>Today's checklist · ${dayName(today)}</h2>
         <p>Do these in Sleeper, in this order: locks first, then lineup moves. A starter's lock target is the score where locking him now ${P.goal === "win" ? "wins this matchup at least as often as holding his slot open (when the matchup isn't already decided either way; then it's the score worth the most points)" : "is worth as many points to your week as holding his slot open"}${sp.cushion ? `; you lock anything within ${f1(sp.cushion)} points of it` : ""}. Targets are recalculated each time you open this page, as games finish and slots fill.</p></div>
       ${todo.length ? `<ol class="todos">${todo.join("")}</ol>` : '<div class="empty">Nothing to do right now: no locks to make, and your lineup already has everyone who plays today.</div>'}

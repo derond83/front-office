@@ -207,6 +207,10 @@
       return '<div class="loading" role="status">Loading this week\'s projections…</div>';
     }
     const data = ctx.data, league = data.league, week = proj.week;
+    if (sp.compact && data.state && ["regular", "post"].includes(data.state.season_type) &&
+      (Number(data.state.season) !== Number(proj.season) || Number(data.state.week) !== week)) {
+      return '<p class="muted">Projections aren’t for the current week. No lineup change suggested.</p>';
+    }
     const key = `${ctx.id}:${week}`;
     if (!matchupCache.has(key)) {
       const saved = data.matchups && data.matchups.week === week ? data.matchups.teams : null;
@@ -216,6 +220,7 @@
         .catch(() => {});
     }
     const matchups = matchupCache.get(key) || [];
+    if (sp.compact && !matchups.length) return '<p class="muted">A current Sleeper matchup isn’t available yet.</p>';
     const rp = league.roster_positions || [];
     const slots = rp.filter((s) => !["BN", "IR", "TAXI"].includes(s));
     const scoring = league.scoring_settings || {};
@@ -230,11 +235,27 @@
     const myM = matchups.find((m) => String(m.roster_id) === String(ctx.rosterId));
     const oppM = myM && myM.matchup_id != null ? matchups.find((m) => m.matchup_id === myM.matchup_id && String(m.roster_id) !== String(ctx.rosterId)) : null;
     const oppRoster = oppM ? data.rosters.find((r) => r.roster_id === oppM.roster_id) : null;
+    if (!mineRoster) return '<p class="muted">Choose your team to see lineup advice.</p>';
+    if (sp.compact && (!myM || !Array.isArray(myM.starters) || myM.starters.length !== slots.length ||
+      !active(mineRoster).some((id) => proj.players[id]))) {
+      return '<p class="muted">Current starters or projections are missing. Check the Matchup tab before making a swap.</p>';
+    }
     const res = Lineup.matchup({
       slots, fits: sp.fits, pts, spread: sp.spread,
       mine: { active: active(mineRoster), starters: (myM && myM.starters) || mineRoster.starters },
       theirs: oppRoster ? { active: active(oppRoster), starters: (oppM && oppM.starters) || oppRoster.starters } : null,
     });
+    if (sp.compact) {
+      const gain = res.me.bestTotal - res.me.currentTotal;
+      const changed = slots.map((slot, i) => ({ slot, from: res.me.current[i], to: res.me.best[i] }))
+        .filter((d) => d.from !== d.to && d.to);
+      if (!changed.length || gain <= 0.05) return '<p>No projected scoring upgrade over your set starters right now.</p>';
+      const show = changed.slice(0, 3).map((d) => `<li><strong>${esc(pname(d.to))}</strong> into ${esc(slotLabel(d.slot))}${d.from ? ` instead of ${esc(pname(d.from))}` : ""}
+        ${injury(d.to) ? `<span class="tag inj">${esc(injury(d.to))}</span>` : ""}</li>`).join("");
+      return `<ol class="action-list">${show}</ol>
+        <p class="small muted">${changed.length > 3 ? `These are part of ${changed.length} slot changes. See the full lineup. ` : ""}
+        <strong>+${gain.toFixed(1)} projected points</strong> for the full lineup. Confirm lock status in Sleeper before applying any changes.</p>`;
+    }
     const f1 = (v) => v.toFixed(1);
     const oppName = oppRoster ? DH.teamName(data, oppRoster.roster_id) : null;
     const tag = (id) => {
@@ -312,6 +333,37 @@
       <section class="section"><div class="section-head"><h2>Lineup changes</h2><p>Compared with the lineup you have set in Sleeper for week ${week}.</p></div>${changes}</section>
       ${notes.length ? `<section class="section"><div class="section-head"><h2>Before ${sp.sport === "nfl" ? "kickoff" : "games lock"}</h2></div><ul class="notes">${notes.map((n) => `<li>${n}</li>`).join("")}</ul></section>` : ""}
       <p class="small muted">Projections: Sleeper, week ${week}, refreshed ${esc(new Date(proj.updated).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))} (twice a day). Win chance compares the two lineups shown.</p>`;
+  };
+
+  /** A short action view for the team already selected in this league. Advice only. */
+  DH.actionsHtml = function (ctx, { lineup, lineupTitle = "Start / sit", moves, trades, info, draft, inSeason, formatTrade }) {
+    if (ctx.teamGuessed) return `<section class="section next-actions"><h2>What to do next</h2>
+      <p><a href="#/${encodeURIComponent(ctx.id)}/settings">Choose your team</a> to see moves for your roster.</p></section>`;
+    const href = (tab) => `#/${encodeURIComponent(ctx.id)}/${tab}`;
+    const card = (title, body, link, label) => `<article class="card action-card"><h3>${esc(title)}</h3>${body}
+      ${link ? `<a href="${href(link)}">${esc(label)}</a>` : ""}</article>`;
+    const signed = (n) => `${n >= 0 ? "+" : "−"}${esc(formatTrade(Math.abs(n)))}`;
+    const names = (ids) => (ids || []).map((id) => esc(info[id]?.name || `Player ${id}`)).join(", ");
+    const move = moves?.[0], trade = trades?.[0];
+    const depth = move?.fills?.length ? move.fills : move?.fixes || [];
+    const moveBody = move ? `<p><strong>Add ${esc(move.add.name)}</strong>${move.drop ? ` · Drop ${esc(move.drop.name)}` : " · Open roster spot"}</p>
+      <p class="small muted"><strong>Now:</strong> ${move.starts ? "Profiles as a starter" : "Bench depth"}${depth.length ? ` · helps ${esc(depth.join(", "))} depth` : ""}.
+      <strong>Later:</strong> ${move.kind === "balance" ? "Fills a roster need; not necessarily a value upgrade" : "Rated on dynasty value and positional need"}. Check claim priority or FAAB in Sleeper.</p>`
+      : "<p>No add/drop clears your current upgrade rules.</p>";
+    const tradeBody = trade ? `<p>Offer <strong>${names(trade.give)}</strong> for <strong>${names(trade.get)}</strong> to ${esc(DH.teamName(ctx.data, trade.partner))}.</p>
+      <p class="small muted"><strong>Now:</strong> modeled starter value ${signed(trade.myGain)}.
+      <strong>Later:</strong> dynasty value ${signed(trade.myValue)}; not a forecast of points or trade acceptance.
+      ${trade.fills?.length ? `They gain at ${esc(trade.fills.join(", "))}.` : "See the offer breakdown."}
+      ${trade.myDrop?.length ? `You’d also release ${names(trade.myDrop)}.` : ""}</p>`
+      : "<p>No trade clears your current fairness and roster rules.</p>";
+    const first = draft
+      ? card("Rookie draft", "<p>Your rookie draft is active or pending. Use the draft board to compare available picks.</p>", "draft", "Open draft board")
+      : inSeason ? card(lineupTitle, lineup, "matchup", "Open full matchup")
+      : card(lineupTitle, "<p>No active weekly matchup. Focus on roster moves and trades.</p>");
+    return `<section class="section next-actions" aria-label="What to do next">
+      <div class="section-head"><h2>What to do next</h2></div>
+      ${ctx.source === "live" ? "" : '<p class="small muted">Using a saved roster snapshot. Confirm player availability in Sleeper.</p>'}
+      <div class="action-grid">${first}${card("Add / drop", moveBody, "moves", "See waiver moves")}${card("Trades", tradeBody, "trades", "See trade ideas")}</div></section>`;
   };
 
   // ---------- Trades ----------

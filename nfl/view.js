@@ -53,8 +53,8 @@
     const opts = () => ({ ...A.DEFAULTS, ...(ctx.store.get("options", {}) || {}) });
     let result = null;
     const analyze = () => {
-      // Trades take a moment to search; only when the Trades tab is open.
-      result = A.analyze(ctx.data, values, idp, ctx.rosterId, { ...opts(), locked: [...locked], trades: ctx.tab === "trades" });
+      // Search trades only for the Team action cards and the Trades tab.
+      result = A.analyze(ctx.data, values, idp, ctx.rosterId, { ...opts(), locked: [...locked], trades: ["team", "trades"].includes(ctx.tab) });
       return result;
     };
     analyze();
@@ -367,19 +367,26 @@
     }
 
     // ---------- Assemble ----------
-    function tabBody() {
-      if (ctx.tab === "team") return `${positionsHtml()}${playersTab()}`;
-      if (ctx.tab === "league") return leagueTab();
-      if (ctx.tab === "trades") return tradesTab();
-      if (ctx.tab === "settings") return settingsTab();
-      if (ctx.tab === "matchup") {
+    function matchupHtml(compact = false) {
         const pos = (id) => (ctx.data.players[id] && ctx.data.players[id].fantasy_positions) || (/^[A-Z]{2,3}$/.test(id) ? ["DEF"] : []);
         return DH.matchupHtml(ctx, {
-          sport: "nfl", chips: posChips, groupsOf: pos,
+          sport: "nfl", compact, chips: posChips, groupsOf: pos,
           fits: (id, slot) => pos(id).some((g) => (window.LineupEngine.NFL_SLOTS[slot] || []).includes(g)),
           spread: (pts) => (pts > 0 ? 0.45 * pts + 2 : 0),
         });
       }
+    function tabBody() {
+      if (ctx.tab === "team") {
+        const available = DH.visibleTabs(TABS, result.rookieDraft, ctx.data.league);
+        const draft = available.some((t) => t.id === "draft");
+        const inSeason = available.some((t) => t.id === "matchup");
+        return `${DH.actionsHtml(ctx, { lineup: inSeason && !ctx.teamGuessed ? matchupHtml(true) : "", draft, inSeason, moves: result.moves,
+          trades: result.trades, info: result.info, formatTrade: int })}${positionsHtml()}${playersTab()}`;
+      }
+      if (ctx.tab === "league") return leagueTab();
+      if (ctx.tab === "trades") return tradesTab();
+      if (ctx.tab === "settings") return settingsTab();
+      if (ctx.tab === "matchup") return matchupHtml();
       if (ctx.tab === "draft") return DH.draftHtml(ctx, result.rookieDraft, result.me.rosterId, {
         basis: `${result.source.label} value`, rank: (p) => int(p.value),
         sub: (p) => `${posChips(p.groups)} ${esc(p.team)} · ${ageFmt(p.age)} yrs`,

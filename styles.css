@@ -503,3 +503,13 @@ details.fold[open] > summary { margin-bottom: 4px; }
   /* Four tiles: two by two rather than three and a gap */
   .summary:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, 1fr); }
 }
+
+
+/* Compact action cards on the team landing page. */
+.action-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 12px; }
+.action-card { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
+.action-card h3, .action-card p { margin: 0; }
+.action-card > a { margin-top: auto; padding-block: 8px; }
+.action-list { margin: 0; padding-inline-start: 20px; }
+.action-locks { width: 100%; margin: 0; }
+.action-locks .todo { flex-wrap: wrap; }

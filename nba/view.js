@@ -40,6 +40,55 @@
     return views.get(id);
   };
 
+  // Narrative first; keep the three different value measures distinct.
+  const tradeGroup = g => ({ G: "guard", F: "forward", C: "center", UTIL: "utility" })[g] || "other";
+  const joined = list => list.length > 2 ? `${list.slice(0, -1).join(", ")}, and ${list.at(-1)}` : list.join(" and ");
+  DH.nbaTradeBrief = (t, info, { compact = false, teams, marketSource = "" } = {}) => {
+    const signed = v => Number.isFinite(v) ? `${v >= 0 ? "+" : "−"}${Math.round(Math.abs(v)).toLocaleString()}` : "Not estimated";
+    const names = ids => joined((ids || []).map(id => esc(info[id]?.name || `Player ${id}`)));
+    const changes = t.myChanges || [];
+    const gain = t.myStarterGain ?? t.myGain;
+    const top = changes.filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const marketLoss = Number.isFinite(t.myMarketDelta) && t.myMarketDelta < 0;
+    const declining = (t.shape || []).filter(c => c.after < c.before);
+    const starterLosses = changes.filter(([, v]) => v < 0).map(([g]) => tradeGroup(g));
+    const relief = (t.fills || []).map(tradeGroup);
+    const benefit = gain > 0 ? `Improves your starting lineup${top ? `, with the biggest upgrade at ${tradeGroup(top)}` : ""}.`
+      : gain < 0 ? (t.myGain > 0 ? "Helps your bench, but weakens your starting lineup." : "Adds roster value, but weakens your starting lineup.")
+      : t.myGain > 0 ? "Improves your first backups. Your starting lineup is unchanged."
+      : "A dynasty value play, not a starting lineup upgrade.";
+    const watch = [
+      ...(declining.length ? [`Less depth at ${joined(declining.map(c => tradeGroup(c.group)))} (${joined(declining.map(c => `${c.after} ${tradeGroup(c.group)}${c.after === 1 ? "" : "s"} left`))})`] : []),
+      ...(starterLosses.length && (gain ?? 0) >= 0 ? [`less starting-lineup value at ${joined(starterLosses)}`] : []),
+      ...(marketLoss ? ["you give up some dynasty market value"] : []),
+    ];
+    const upper = v => v.charAt(0).toUpperCase() + v.slice(1);
+    const before = t.myDrop?.length ? `<p class="trade-release"><strong>Also release:</strong> ${names(t.myDrop)} to make room.</p>` : "";
+    const appeal = relief.length ? `They get help at ${joined(relief)}${t.theirGain > 0 ? " and improve their starting lineup" : ""}.` : "The model doesn’t identify a specific need this fills.";
+    const headline = `<div class="trade-readout">${before}<p><strong>Why it helps you:</strong> ${benefit}</p>
+      ${watch.length ? `<p><strong>Trade-off:</strong> ${upper(watch.join("; "))}.</p>` : ""}
+      ${compact ? "" : `<p><strong>Why they might say yes:</strong> ${appeal}</p>`}</div>`;
+    if (compact) return headline;
+    const gap = Number.isFinite(t.fairness) ? Math.round(Math.abs(1 - t.fairness) * 100) : null;
+    const uneven = t.give.length !== t.get.length;
+    const checked = changes.map(([g, v]) => `${tradeGroup(g)} ${signed(v)}`).join(", ");
+    const ranks = (t.fills || []).filter(g => t.theirRanks?.[g] && teams).map(g =>
+      `${tradeGroup(g)}: ${ordinal(t.theirRanks[g])} of ${teams}`).join(", ");
+    return headline + `<details class="fold trade-math"><summary>See the numbers</summary>
+      <p class="small muted">These are dynasty model values, not fantasy points. ${esc(marketSource)}</p>
+      ${DH.actionFacts([
+        ["Your starting lineup", `${signed(gain)}${checked ? ` (${checked})` : ""}`],
+        ["Your lineup + first backups", signed(t.myGain)],
+        ["Dynasty market value", signed(t.myMarketDelta)],
+        ["Value to your roster", `${signed(t.myValue)} (surplus bench players count less)`],
+        ["Their starting lineup", `${signed(t.theirGain)}${ranks ? ` · Before the trade: ${ranks}` : ""}`],
+        ["Package gap", `${gap == null ? "Not estimated" : `About ${gap}% after adjustments`}${uneven && gap != null ? " (the best player gets extra weight in a 2-for-1)" : ""}`],
+        ...((t.shape || []).length ? [["Your depth", t.shape.map(c => `${tradeGroup(c.group)} ${c.before} → ${c.after} (target ${c.target})`).join("; ") + ". Multi-position players can count in more than one group."]] : []),
+        ...(t.theirDrop?.length ? [["They’d also release", names(t.theirDrop)]] : []),
+      ])}
+    </details>`;
+  };
+
   function render(ctx, el) {
     const A = window.WaiverAnalysis;
     const rankings = window.HB_RANKINGS;
@@ -267,13 +316,14 @@
         meta: (id) => { const p = result.info[id]; return `${posChips(p.groups)} ${esc(p.team)} · ${rankText(p)}${p.keeper ? ` <span title="Crowdsourced keeper rank">· keeper #${p.keeper.rank}</span>` : ""} · ${ageFmt(p.age)} yrs ${injTag(p)}`; },
         value: (v) => Math.round(v).toLocaleString(),
         partner: (rid) => { const t = DH.teamName(ctx.data, rid), o = DH.ownerName(ctx.data, rid); return o && o !== t ? `${t} · ${o}` : t; },
-        group: (g) => NAMES[g].toLowerCase().replace(/s$/, ""),
+        group: tradeGroup,
+        brief: t => DH.nbaTradeBrief(t, result.info, { teams: result.positions[0].teams, marketSource: TRADE_MODE_NOTE[result.tradeMode] }),
       };
       const cards = DH.tradeCards(ctx, result.trades, locked, result.info, fmt, result.positions[0].teams);
       const tol = Math.round(Number(opts().tradeTolerance) * 100);
       return `<section class="section">
         <div class="section-head"><h2>Trade ideas</h2>
-          <p>Each idea is fair on trade value (within ${tol}%, with a premium for the best player in a 2-for-1), fills a position where the other team is thin, gives you something concrete (better starters and first backups, or clearly more value), and keeps your roster in shape: it won't thin a position where you're at or below your target or pile onto one you've already filled. Non-starters beyond your target count at half value to you. ${esc(TRADE_MODE_NOTE[result.tradeMode])} Locked and injured players are left out. <a href="#/${esc(ctx.id)}/settings">Adjust in Settings</a>.</p></div>
+          <p>Ideas to review, not offers sent to Sleeper. The model screens for deals within ${tol}% of adjusted dynasty value. Check your league’s trade deadline before offering. <a href="#/${esc(ctx.id)}/settings">Adjust in Settings</a>.</p></div>
         <div class="trades">${cards || `<div class="empty">No trade passes every test right now. Loosen trade fairness in <a href="#/${esc(ctx.id)}/settings">Settings</a> to see more.</div>`}</div>
       </section>`;
     }
@@ -307,6 +357,7 @@
       lineupLink: matchupMode() === "lockin" ? "Open Lock-In grid" : undefined,
       draft: tabs.some((t) => t.id === "draft"), inSeason: tabs.some((t) => t.id === "matchup"), moves: result.moves, trades: result.trades, info: result.info,
       formatTrade: (v) => Math.round(v).toLocaleString(),
+      tradeBrief: t => DH.nbaTradeBrief(t, result.info, { compact: true }),
     }) : ctx.tab === "team" ? `${positionsHtml()}${playersTab()}` : ctx.tab === "trades" ? tradesTab()
       : ctx.tab === "league" ? leagueTab() : ctx.tab === "settings" ? settingsTab() : ctx.tab === "draft" ? draftHtml()
       : ctx.tab === "matchup" ? matchupHtml() : movesHtml());

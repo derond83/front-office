@@ -588,3 +588,18 @@ button.nba-score:hover, button.nba-score:focus-visible { border-color: currentCo
   .nba-grid-mobile-label { display: block; color: var(--muted); }
 }
 @media (max-width: 430px) { .nba-grid-head { flex-wrap: wrap; } }
+
+
+/* NBA trades: make the case before showing the model diagnostics. */
+.trade-readout { display: grid; gap: .45rem; align-self: stretch; }
+.trade-readout p { margin: 0; }
+.trade-release { background: var(--warn-bg); border-radius: .4rem; padding: .4rem .55rem; }
+.trade-math { border-top: 1px solid var(--line); padding-top: .45rem; }
+.trade-math summary { min-height: 44px; font-weight: 600; }
+.trade-math .action-facts { padding-bottom: .4rem; }
+.trade-plain .tside { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .trade-plain .trade-sides { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .5rem; }
+  .trade-plain .arrow { display: none; }
+  .trade-math .action-facts > div { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
+}

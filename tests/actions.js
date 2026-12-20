@@ -194,8 +194,8 @@ async function run() {
   const drawPlan = (compact = false) => env.DH.lockinHtml({ ...planCtx, tab: compact ? "today" : "matchup" }, { ...planSp, compact });
   for (let n = 0; n < 3; n++) { drawPlan(); await new Promise(resolve => setImmediate(resolve)); }
   const scripted = drawPlan(true);
-  const verify = scripted.indexOf("First, check Sleeper.");
-  assert.ok(verify >= 0 && verify < scripted.indexOf("Lock finished scores first"));
+  assert.doesNotMatch(scripted, /First, check Sleeper|Only lock a score if Sleeper still shows the option/);
+  assert.match(scripted, /These moves assume unrecorded slots are open/);
   assert.match(scripted, /If still open: Lock &lt;Lock player&gt; for 110.0/);
   assert.match(scripted, /Before his next tipoff/);
   assert.match(scripted, /Then set your starters[\s\S]*Start Start player in UTIL[\s\S]*Before tipoff/);
@@ -207,7 +207,7 @@ async function run() {
   assert.match(scoreGrid, /Record Sleeper lock for &lt;Lock player&gt;/);
   nbaSaved = { season: 2099, week: gameWeek, slots: { 0: { pid: lockId, pts: 56.5, gid: "earlier", date: earlier } } };
   const after = drawPlan(true);
-  assert.doesNotMatch(after, /If still open: Lock|Lock finished scores first/);
+  assert.doesNotMatch(after, /If still open: Lock|Lock finished scores first|These moves assume unrecorded slots are open/);
   assert.match(after, /Start Start player in UTIL[\s\S]*Bench Bench player/);
   const recordedGrid = drawPlan();
   assert.match(recordedGrid, /Today: 0 to lock · 1 lineup change/);

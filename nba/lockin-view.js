@@ -207,7 +207,6 @@
     const available = lockNow.filter(d => !waitForLive || d.moveFrom == null);
     const starts = waitForLive ? [] : ins;
     const lineupConditional = me.uncertain.length > 0 && (starts.length > 0 || available.some(d => d.moveFrom != null));
-    const verifyFirst = lineupConditional || available.some(d => unknownSlots.has(d.slot));
     const nextFor = d => P.info[d.pid]?.upcoming[0];
     const lockDeadline = d => nextFor(d) ? `Before his next tipoff (${tip(nextFor(d), today)})` : "No more games for him this week";
     // The model builds the lineup assuming the locks above are made. Don’t present starts as independent commands.
@@ -248,10 +247,9 @@
     const plan = `<div class="nba-next">
       ${scoreStrip}
       ${ctx.teamGuessed ? '<p role="status">Choose your team before using the lineup plan.</p>' : `
-      ${verifyFirst ? `<aside class="nba-check-first"><strong>First, check Sleeper.</strong> ${lineupConditional ? "The lineup plan assumes unverified slots are open. Tap any already-locked score in the Lineup grid first." : "Only lock a score if Sleeper still shows the option."}</aside>` : ""}
       ${phase("Lock finished scores first", lockItems)}
       ${phase(lockItems.length ? "Then set your starters" : "Set your starters before tipoff", moveItems,
-        lineupConditional ? "Only follow these moves after checking the unverified slots." : "")}
+        lineupConditional ? "These moves assume unrecorded slots are open." : "")}
       ${waitForLive || !lockItems.length && !moveItems.length ? `<p class="nba-no-move">${state}</p>` : ""}
       ${holdItems.length ? phase("Leave these scores unlocked", holdItems.slice(0, sp.compact ? 2 : holdItems.length),
         sp.compact && holdItems.length > 2 ? "More decisions in Lineup." : "") : ""}

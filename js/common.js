@@ -475,33 +475,18 @@
   DH.actionFacts = (rows) => `<dl class="action-facts">${rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 
   /** A short action view for the team already selected in this league. Advice only. */
-  DH.actionsHtml = function (ctx, { lineup, lineupTitle = "Start / sit", lineupLink = "Open full matchup", moves, trades, info, draft, inSeason, formatTrade, tradeBrief }) {
+  DH.actionsHtml = function (ctx, { lineup, lineupTitle = "Start / sit", lineupLink = "Open full matchup", moves, trades, info, draft, inSeason }) {
     if (ctx.teamGuessed) return `<section class="section next-actions"><h2>What to do next</h2>
       <p><a href="#/${encodeURIComponent(ctx.id)}/settings">Choose your team</a> to see moves for your roster.</p></section>`;
     const href = (tab) => `#/${encodeURIComponent(ctx.id)}/${tab}`;
     const card = (title, body, link, label) => `<article class="card action-card"><h3>${esc(title)}</h3>${body}
       ${link ? `<a href="${href(link)}">${esc(label)}</a>` : ""}</article>`;
-    const signed = (n) => `${n >= 0 ? "+" : "−"}${esc(formatTrade(Math.abs(n)))}`;
-    const names = (ids) => (ids || []).map((id) => esc(info[id]?.name || `Player ${id}`)).join(", ");
+    const names = ids => (ids || []).map(id => esc(info[id]?.name || `Player ${id}`)).join(", ");
     const move = moves?.[0], trade = trades?.[0];
-    const depth = move?.fills?.length ? move.fills : move?.fixes || [];
-    const tradeStarter = trade?.myStarterGain ?? trade?.myGain;
-    const marketDelta = trade?.myMarketDelta;
     const moveBody = move ? `<p><strong>Add ${esc(move.add.name)}</strong>${move.drop ? ` · Drop ${esc(move.drop.name)}` : " · Open roster spot"}</p>
-      ${DH.actionFacts([
-        ["Before claiming", "Check availability, claim cutoff and any FAAB cost in Sleeper."],
-        ["Roster impact", `${move.starts ? "Fits a modeled starter slot" : "Bench depth"}${depth.length ? ` · helps ${esc(depth.join(", "))} depth` : ""}.`],
-        ["Dynasty impact", move.kind === "balance" ? "Addresses a depth need; review the value of what you drop." : "Ranked by dynasty value and roster fit; no weekly gain estimate."],
-      ])}` : "<p>No add/drop clears your current upgrade rules.</p>";
+      ${DH.waiverBrief(move)}` : "<p>No waiver move recommended.</p>";
     const tradeBody = trade ? `<p>Offer <strong>${names(trade.give)}</strong> for <strong>${names(trade.get)}</strong> to ${esc(DH.teamName(ctx.data, trade.partner))}.</p>
-      ${tradeBrief ? tradeBrief(trade) : DH.actionFacts([
-        ["Starters", Number.isFinite(tradeStarter) ? `Modeled starter value ${signed(tradeStarter)}; not weekly fantasy points.` : "Not estimated."],
-        ["Dynasty market", Number.isFinite(marketDelta) ? `Market value ${signed(marketDelta)}${marketDelta < 0 ? " (value given up)" : ""}.`
-          : Number.isFinite(trade.myValue) ? `Adjusted trade value ${signed(trade.myValue)}; raw market change unavailable.` : "Not available."],
-        ...(trade.fills?.length ? [["Their fit", `Helps their ${esc(trade.fills.join(", "))} depth.`]] : []),
-        ...(trade.myDrop?.length ? [["Also release", names(trade.myDrop)]] : []),
-        ["Before offering", "Check availability and the trade deadline in Sleeper."],
-      ])}` : "<p>No trade clears your current fairness and roster rules.</p>";
+      ${DH.tradeBrief(trade, info, { compact: true })}` : "<p>No trade recommended.</p>";
     const first = draft
       ? card("Rookie draft", "<p>Your rookie draft is active or pending. Use the draft board to compare available picks.</p>", "draft", "Open draft board")
       : inSeason ? card(lineupTitle, lineup, "matchup", lineupLink)
@@ -513,49 +498,93 @@
       <div class="action-grid">${first}${card("Add / drop", moveBody, "moves", "See waiver moves")}${card("Trades", tradeBody, "trades", "See trade ideas")}</div></section>`;
   };
 
-  // ---------- Trades ----------
+  // ---------- Shared move cards ----------
+  const moveNumbers = (note, rows) => `<details class="fold trade-math"><summary>See the numbers</summary>
+    <p class="small muted">${esc(note)}</p>${DH.actionFacts(rows)}</details>`;
+  const movePackage = (a, b) => `<div class="trade-sides">${a}<div class="arrow" aria-hidden="true">⇄</div>${b}</div>`;
+  const moveSide = (label, style, list) => `<div class="tside"><span class="verb ${style}">${label}</span><ul>${list}</ul></div>`;
+  const playerSummary = (p, meta) => `<li><span class="nm">${esc(p.name)}</span><span class="meta">${meta(p)}</span></li>`;
 
-  /**
-   * Trade suggestion cards. fmt: { name(id), meta(id) (html), value(v) (text), unit, partner(rosterId) (text),
-   * group(g) (text) }. t: a TradeEngine suggestion with theirRanks.
-   */
-  DH.tradeCards = function (trades, info, fmt, teams) {
-    if (!trades.length) return "";
-    const side = ids => ids.map((id) => `<li><span class="nm">${esc(info[id].name)}</span>
-        <span class="meta">${fmt.meta(id)}</span></li>`).join("");
-    const signed = (v) => `${v >= 0 ? "+" : "−"}${fmt.value(Math.abs(v))}`;
-    return trades.map((t, i) => {
-      const why = [];
-      for (const g of t.fills) why.push(`<span class="tag fit">Fills their ${esc(fmt.group(g))}${t.theirRanks && t.theirRanks[g] ? ` (${DH.fmt.ordinal(t.theirRanks[g])} of ${teams})` : ""}</span>`);
-      if (t.myGain > 0) {
-        const up = t.myChanges.filter(([, d]) => d > 0).sort((a, b) => b[1] - a[1]).map(([g, d]) => `${fmt.group(g)} ${signed(d)}`);
-        why.push(`<span class="tag fit">Your starters ${signed(t.myGain)}${up.length ? ` (${esc(up.join(", "))})` : ""}</span>`);
-      }
-      why.push(`<span class="tag${t.myValue >= 0 ? " fit" : ""}">Value ${signed(t.myValue)} for you</span>`);
-      // Fairness is judged with the premium for the best player in an uneven deal, so it can differ
-      // from the plain value change above; say how close it is, not who "wins".
-      const pctOff = Math.round(Math.abs(1 - t.fairness) * 100);
-      const uneven = t.give.length !== t.get.length;
-      why.push(`<span>${pctOff <= 2 ? "Even on value" : `Fair: ${pctOff}% apart`}${uneven ? ", counting the 2-for-1 premium" : ""} · their starters ${signed(t.theirGain)}</span>`);
-      // Your position counts that change, against the depth you aim to carry.
-      if (t.shape && t.shape.length) {
-        why.push(`<span>Your roster: ${t.shape.map((c) => `${esc(fmt.group(c.group))} ${c.before} → ${c.after} <span class="muted">(aim ${c.target})</span>`).join(", ")}</span>`);
-      }
-      const drops = [];
-      if (t.myDrop.length) drops.push(`You'd release ${t.myDrop.map((id) => esc(info[id].name)).join(", ")} to make room.`);
-      if (t.theirDrop.length) drops.push(`They'd release ${t.theirDrop.map((id) => esc(info[id].name)).join(", ")} to make room.`);
-      return `<article class="trade${fmt.brief ? " trade-plain" : ""}">
-        <header><span class="step">${i + 1}</span><span>Trade with <strong>${esc(fmt.partner(t.partner))}</strong></span></header>
-        <div class="trade-sides">
-          <div class="tside"><span class="verb drop">You give</span><ul>${side(t.give)}</ul></div>
-          <div class="arrow" aria-hidden="true">⇄</div>
-          <div class="tside"><span class="verb add">You get</span><ul>${side(t.get)}</ul></div>
-        </div>
-        ${fmt.brief ? fmt.brief(t) : `<div class="why">${why.join("")}</div>
-        ${drops.length ? `<p class="small muted">${drops.join(" ")}</p>` : ""}`}
-      </article>`;
-    }).join("");
+  // Narrative first; keep the three different value measures distinct.
+  const tradeGroup = g => ({ G: "guard", F: "forward", C: "center", UTIL: "utility", QB: "quarterback", RB: "running back",
+    WR: "wide receiver", TE: "tight end", FLEX: "flex", SUPER_FLEX: "superflex", DL: "defensive line", LB: "linebacker",
+    DB: "defensive back", IDP: "defense", off: "offense", idp: "defense" })[g] || "other";
+  const joined = list => list.length > 2 ? `${list.slice(0, -1).join(", ")}, and ${list.at(-1)}` : list.join(" and ");
+  DH.tradeBrief = (t, info, { compact = false, teams, marketSource = "", playerDetails } = {}) => {
+    const signed = v => Number.isFinite(v) ? `${v >= 0 ? "+" : "−"}${Math.round(Math.abs(v)).toLocaleString()}` : "Not estimated";
+    const names = ids => joined((ids || []).map(id => esc(info[id]?.name || `Player ${id}`)));
+    const changes = t.myChanges || [];
+    const gain = t.myStarterGain ?? t.myGain;
+    const top = changes.filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const marketLoss = Number.isFinite(t.myMarketDelta) && t.myMarketDelta < 0;
+    const declining = (t.shape || []).filter(c => c.after < c.before);
+    const starterLosses = changes.filter(([g, v]) => v < 0 && !declining.some(c => c.group === g)).map(([g]) => tradeGroup(g));
+    const relief = (t.fills || []).map(tradeGroup);
+    const benefit = gain > 0 ? `Improves your starting lineup${top ? `, with the biggest upgrade at ${tradeGroup(top)}` : ""}.`
+      : gain < 0 ? (t.myGain > 0 ? "Helps your bench, but weakens your starting lineup." : "Adds roster value, but weakens your starting lineup.")
+      : t.myGain > 0 ? "Improves your first backups. Your starting lineup is unchanged."
+      : "A dynasty value play, not a starting lineup upgrade.";
+    const watch = [
+      ...(declining.length ? [`Less depth at ${joined(declining.map(c => tradeGroup(c.group)))} (${joined(declining.map(c => `${c.after} ${tradeGroup(c.group)}${c.after === 1 ? "" : "s"} left`))})`] : []),
+      ...(starterLosses.length && (gain ?? 0) >= 0 ? [`less starting-lineup value at ${joined(starterLosses)}`] : []),
+      ...(marketLoss ? ["you give up some dynasty market value"] : []),
+    ];
+    const upper = v => v.charAt(0).toUpperCase() + v.slice(1);
+    const before = t.myDrop?.length ? `<p class="trade-release"><strong>Also release:</strong> ${names(t.myDrop)} to make room.</p>` : "";
+    const appeal = relief.length ? `They get help at ${joined(relief)}${t.theirGain > 0 ? " and improve their starting lineup" : ""}.` : "The model doesn’t identify a specific need this fills.";
+    const headline = `<div class="trade-readout">${before}<p><strong>Why it helps you:</strong> ${benefit}</p>
+      ${watch.length ? `<p><strong>Trade-off:</strong> ${upper(watch.join("; "))}.</p>` : ""}
+      ${compact ? "" : `<p><strong>Why they might say yes:</strong> ${appeal}</p>`}</div>`;
+    if (compact) return headline;
+    const gap = Number.isFinite(t.fairness) ? Math.round(Math.abs(1 - t.fairness) * 100) : null;
+    const uneven = t.give.length !== t.get.length;
+    const checked = changes.map(([g, v]) => `${tradeGroup(g)} ${signed(v)}`).join(", ");
+    const ranks = (t.fills || []).filter(g => t.theirRanks?.[g] && teams).map(g =>
+      `${tradeGroup(g)}: ${DH.fmt.ordinal(t.theirRanks[g])} of ${teams}`).join(", ");
+    return headline + moveNumbers("Dynasty model values, not fantasy points. " + marketSource, [
+        ["Your starting lineup", `${signed(gain)}${checked ? ` (${checked})` : ""}`],
+        ["Your lineup + first backups", signed(t.myGain)],
+        ["Dynasty market value", signed(t.myMarketDelta)],
+        ["Value to your roster", `${signed(t.myValue)} (surplus bench players count less)`],
+        ["Their starting lineup", `${signed(t.theirGain)}${ranks ? ` · Before the trade: ${ranks}` : ""}`],
+        ["Package gap", `${gap == null ? "Not estimated" : `About ${gap}% after adjustments`}${uneven && gap != null ? " (the best player gets extra weight in a 2-for-1)" : ""}`],
+        ...((t.shape || []).length ? [["Your depth", t.shape.map(c => `${tradeGroup(c.group)} ${c.before} → ${c.after} (target ${c.target})`).join("; ") + ". Multi-position players can count in more than one group."]] : []),
+        ...(t.theirDrop?.length ? [["They’d also release", names(t.theirDrop)]] : []),
+        ...(playerDetails ? [...new Set([...t.give, ...t.get])].map(id => [info[id]?.name || `Player ${id}`, playerDetails(info[id])]) : []),
+      ]);
   };
+
+  DH.tradeCards = (trades, info, fmt, teams) => trades.map((t, i) => {
+    const side = ids => ids.map(id => playerSummary(info[id], fmt.meta)).join("");
+    return `<article class="trade trade-plain"><header><span class="step">${i + 1}</span>
+      <span>Trade with <strong>${esc(fmt.partner(t.partner))}</strong></span></header>
+      ${movePackage(moveSide("You give", "drop", side(t.give)), moveSide("You get", "add", side(t.get)))}
+      ${DH.tradeBrief(t, info, { teams, marketSource: fmt.marketSource, playerDetails: fmt.playerDetails })}
+    </article>`;
+  }).join("");
+
+  DH.waiverBrief = m => {
+    const need = [...new Set((m.fixes?.length ? m.fixes : m.fills || []).map(tradeGroup))];
+    const benefit = m.kind === "balance" && need.length ? `Fills a gap at ${joined(need)}.`
+      : m.kind === "balance" ? `Rebalances your roster toward ${m.side === "idp" ? "defense" : "offense"}.`
+      : m.starts ? "Fits into your modeled starting lineup."
+      : need.length ? `Adds depth at ${joined(need)}.` : "Adds bench depth.";
+    const p = m.add;
+    const risk = ["Questionable", "Doubtful", "GTD", "DTD"].includes(p.injury)
+      ? `<p><strong>Check before claiming:</strong> ${esc(p.name)} is listed ${esc(p.injury)}.</p>` : "";
+    return `<div class="trade-readout"><p><strong>Why it helps:</strong> ${benefit}</p>${risk}</div>`;
+  };
+
+  DH.waiverCards = (moves, fmt) => moves.map((m, i) => {
+    const rows = [["Add", fmt.playerDetails(m.add)],
+      ...(m.drop ? [["Drop", fmt.playerDetails(m.drop)]] : []),
+      ...fmt.change(m)];
+    return `<article class="trade trade-plain waiver-plain"><header><span class="step">${i + 1}</span><span>Claim idea</span></header>
+      ${movePackage(moveSide("Add", "add", playerSummary(m.add, fmt.meta)),
+        moveSide(m.drop ? "Drop" : "Roster spot", "drop", m.drop ? playerSummary(m.drop, fmt.meta) : "<li>Open spot. No drop needed.</li>"))}
+      ${DH.waiverBrief(m)}${moveNumbers(fmt.note, rows)}
+    </article>`;
+  }).join("");
 
   DH.sourceLine = function (ctx, extra) {
     const when = ctx.fetched ? new Date(ctx.fetched).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";

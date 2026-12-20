@@ -183,18 +183,16 @@
     function tradesTab() {
       const teams = result.standings.length;
       const fmt = {
-        meta: (id) => { const p = result.info[id]; return `${posChips(p.groups)} ${esc(p.team)} · ${valueCell(p)} · ${ageFmt(p.age)} yrs ${injTag(p)}`; },
-        value: (v) => int(v),
+        meta: moveMeta, playerDetails: playerNumbers, marketSource: `Offensive trade values use ${result.source.label}.`,
         partner: (rid) => { const t = DH.teamName(ctx.data, rid), o = DH.ownerName(ctx.data, rid); return o && o !== t ? `${t} · ${o}` : t; },
-        group: (g) => g,
       };
       const cards = DH.tradeCards(result.trades, result.info, fmt, teams);
       const tol = Math.round(Number(opts().tradeTolerance) * 100);
       return `<section class="section">
         <div class="section-head"><h2>Trade ideas</h2>
-          <p>Each idea is fair on ${esc(result.source.label)} value (within ${tol}%, with a premium for the best player in a 2-for-1, as trade calculators apply), fills a position where the other team is thin, gives you something concrete (better starters and first backups, or clearly more value), and keeps your roster in shape: it won't thin a position where you're at or below your target or pile onto one you've already filled. Non-starters beyond your target count at half value to you. Offense only. Protected, taxi and injured players are left out. <a href="#/${esc(ctx.id)}/settings">Adjust in Settings</a>.</p></div>
+          <p>Offense only. Ideas are within ${tol}% of adjusted dynasty value. Check the deadline before offering in Sleeper.</p></div>
         ${DH.protectedLink(ctx)}
-        <div class="trades">${cards || `<div class="empty">No trade passes every test right now. Your starters may already beat what a fair deal returns, your spare players may be at positions no team needs, or every fair deal would thin a position you're short at. Loosen trade fairness in <a href="#/${esc(ctx.id)}/settings">Settings</a> to see more.</div>`}</div>
+        <div class="trades">${cards || `<div class="empty">No trade recommended. Adjust trade criteria in <a href="#/${esc(ctx.id)}/settings">Settings</a> to see more.</div>`}</div>
       </section>`;
     }
 
@@ -232,40 +230,19 @@
       </section>`;
     }
 
+    const moveMeta = p => `${posChips(p.groups)} ${esc(p.team || "")} ${injTag(p)}`;
+    const playerNumbers = p => `${valueCell(p)} · ${ageFmt(p.age)} yrs ${boxTag(p)} ${hotTag(p)} ${detailCell(p)}`;
     function movesHtml() {
-      const cfg = result.cfg, moves = result.moves;
-      const note = `Planned in order, so later moves account for earlier ones. Fixing a depth shortfall comes first. ${result.hasIdp
-        ? `Offense and IDP are managed separately: ${cfg.idpSpots} of your ${result.maxActive} active spots are IDP, and a move only crosses sides to get back to that split. Otherwise a swap must add ${Math.round(cfg.minGain * 100)}% or more value on the same side of the ball.`
-        : `Otherwise a swap must add ${Math.round(cfg.minGain * 100)}% or more value.`}${result.me.locked ? ` Protected players are excluded from suggestions.` : ""}${
-        result.unvalued.length ? ` ${result.unvalued.join(" and ").replace(/^./, (c) => c.toUpperCase())} aren't valued here, so they're left out of lineups and never suggested.` : ""}`;
-      let body;
-      if (!moves.length) {
-        const best = result.waivers[0];
-        body = `<div class="empty">No clear upgrades on the wire right now. Your weakest active players are close to or better than the best available${best ? `, ${esc(best.name)}` : ""}. Values refresh daily.</div>`;
-      } else {
-        const kinds = { balance: "Fixes", upgrade: "Upgrade", open: "Open roster spot" };
-        body = moves.map((m, i) => {
-          const add = m.add, drop = m.drop;
-          const why = [`<span class="tag ${m.kind === "balance" ? "warn" : "fit"}">${kinds[m.kind]}${m.fixes.length ? `: ${m.fixes.join(", ")}` : ""}</span>`];
-          why.push(m.starts ? `<span class="tag fit">Would start</span>` : `<span class="tag">Bench depth</span>`);
-          if (drop && drop.domain === add.domain) {
-            const d = add.value - drop.value;
-            why.push(`<span>${add.domain === "off" ? `${d >= 0 ? "+" : ""}${int(d)} value` : `${d >= 0 ? "+" : ""}${d.toFixed(1)} pts/g value`}${drop.value ? ` (${d >= 0 ? "+" : ""}${Math.round((d / drop.value) * 100)}%)` : ""}</span>`);
-          }
-          const side = (p) => `${posChips(p.groups)} ${esc(p.team)} · ${valueCell(p)} · ${ageFmt(p.age)} yrs ${boxTag(p)} ${injTag(p)} ${hotTag(p)}`;
-          return `<article class="move">
-            <div class="step">${i + 1}</div>
-            <div class="side"><span class="verb add">Add</span><span class="nm">${esc(add.name)}</span>
-              <span class="meta">${side(add)}</span><span class="meta">${detailCell(add)}</span></div>
-            <div class="arrow" aria-hidden="true">⇄</div>
-            <div class="side drop"><span class="verb drop">${drop ? "Drop" : "Roster spot"}</span><span class="nm">${drop ? esc(drop.name) : "Open"}</span>
-              <span class="meta">${drop ? side(drop) : "No drop needed"}</span>
-              ${drop ? `<span class="meta">${detailCell(drop)}</span>` : ""}</div>
-            <div class="why">${why.join("")}</div>
-          </article>`;
-        }).join("");
-      }
-      return `<section class="section"><div class="section-head"><h2>Recommended moves</h2><p>${esc(note)} <a href="#/${esc(ctx.id)}/settings">Adjust in Settings</a>.</p></div><div class="moves">${body}</div></section>`;
+      const body = DH.waiverCards(result.moves, {
+        meta: moveMeta, playerDetails: playerNumbers,
+        note: "Offense and IDP use different value scales. These are not this week’s projections.",
+        change: ({add, drop}) => drop && drop.domain === add.domain
+          ? [["Model value change", `${add.value - drop.value >= 0 ? "+" : ""}${add.domain === "off" ?
+              int(add.value - drop.value) : (add.value - drop.value).toFixed(1) + " IDP points per game"}`]] : [],
+      });
+      return `<section class="section"><div class="section-head"><h2>Recommended moves</h2></div>
+        <p class="small muted">Review claims in order. Check the deadline and any FAAB cost in Sleeper.</p>
+        <div class="moves">${body || '<div class="empty">No waiver move recommended.</div>'}</div></section>`;
     }
 
     // ---------- Players ----------
@@ -388,7 +365,7 @@
         const draft = available.some((t) => t.id === "draft");
         const inSeason = available.some((t) => t.id === "matchup");
         return DH.actionsHtml(ctx, { lineup: inSeason && !ctx.teamGuessed ? matchupHtml(true) : "", draft, inSeason, moves: result.moves,
-          trades: result.trades, info: result.info, formatTrade: int });
+          trades: result.trades, info: result.info });
       }
       if (ctx.tab === "team") return `${positionsHtml()}${playersTab()}`;
       if (ctx.tab === "league") return leagueTab();

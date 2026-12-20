@@ -40,55 +40,6 @@
     return views.get(id);
   };
 
-  // Narrative first; keep the three different value measures distinct.
-  const tradeGroup = g => ({ G: "guard", F: "forward", C: "center", UTIL: "utility" })[g] || "other";
-  const joined = list => list.length > 2 ? `${list.slice(0, -1).join(", ")}, and ${list.at(-1)}` : list.join(" and ");
-  DH.nbaTradeBrief = (t, info, { compact = false, teams, marketSource = "" } = {}) => {
-    const signed = v => Number.isFinite(v) ? `${v >= 0 ? "+" : "−"}${Math.round(Math.abs(v)).toLocaleString()}` : "Not estimated";
-    const names = ids => joined((ids || []).map(id => esc(info[id]?.name || `Player ${id}`)));
-    const changes = t.myChanges || [];
-    const gain = t.myStarterGain ?? t.myGain;
-    const top = changes.filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])[0]?.[0];
-    const marketLoss = Number.isFinite(t.myMarketDelta) && t.myMarketDelta < 0;
-    const declining = (t.shape || []).filter(c => c.after < c.before);
-    const starterLosses = changes.filter(([, v]) => v < 0).map(([g]) => tradeGroup(g));
-    const relief = (t.fills || []).map(tradeGroup);
-    const benefit = gain > 0 ? `Improves your starting lineup${top ? `, with the biggest upgrade at ${tradeGroup(top)}` : ""}.`
-      : gain < 0 ? (t.myGain > 0 ? "Helps your bench, but weakens your starting lineup." : "Adds roster value, but weakens your starting lineup.")
-      : t.myGain > 0 ? "Improves your first backups. Your starting lineup is unchanged."
-      : "A dynasty value play, not a starting lineup upgrade.";
-    const watch = [
-      ...(declining.length ? [`Less depth at ${joined(declining.map(c => tradeGroup(c.group)))} (${joined(declining.map(c => `${c.after} ${tradeGroup(c.group)}${c.after === 1 ? "" : "s"} left`))})`] : []),
-      ...(starterLosses.length && (gain ?? 0) >= 0 ? [`less starting-lineup value at ${joined(starterLosses)}`] : []),
-      ...(marketLoss ? ["you give up some dynasty market value"] : []),
-    ];
-    const upper = v => v.charAt(0).toUpperCase() + v.slice(1);
-    const before = t.myDrop?.length ? `<p class="trade-release"><strong>Also release:</strong> ${names(t.myDrop)} to make room.</p>` : "";
-    const appeal = relief.length ? `They get help at ${joined(relief)}${t.theirGain > 0 ? " and improve their starting lineup" : ""}.` : "The model doesn’t identify a specific need this fills.";
-    const headline = `<div class="trade-readout">${before}<p><strong>Why it helps you:</strong> ${benefit}</p>
-      ${watch.length ? `<p><strong>Trade-off:</strong> ${upper(watch.join("; "))}.</p>` : ""}
-      ${compact ? "" : `<p><strong>Why they might say yes:</strong> ${appeal}</p>`}</div>`;
-    if (compact) return headline;
-    const gap = Number.isFinite(t.fairness) ? Math.round(Math.abs(1 - t.fairness) * 100) : null;
-    const uneven = t.give.length !== t.get.length;
-    const checked = changes.map(([g, v]) => `${tradeGroup(g)} ${signed(v)}`).join(", ");
-    const ranks = (t.fills || []).filter(g => t.theirRanks?.[g] && teams).map(g =>
-      `${tradeGroup(g)}: ${ordinal(t.theirRanks[g])} of ${teams}`).join(", ");
-    return headline + `<details class="fold trade-math"><summary>See the numbers</summary>
-      <p class="small muted">These are dynasty model values, not fantasy points. ${esc(marketSource)}</p>
-      ${DH.actionFacts([
-        ["Your starting lineup", `${signed(gain)}${checked ? ` (${checked})` : ""}`],
-        ["Your lineup + first backups", signed(t.myGain)],
-        ["Dynasty market value", signed(t.myMarketDelta)],
-        ["Value to your roster", `${signed(t.myValue)} (surplus bench players count less)`],
-        ["Their starting lineup", `${signed(t.theirGain)}${ranks ? ` · Before the trade: ${ranks}` : ""}`],
-        ["Package gap", `${gap == null ? "Not estimated" : `About ${gap}% after adjustments`}${uneven && gap != null ? " (the best player gets extra weight in a 2-for-1)" : ""}`],
-        ...((t.shape || []).length ? [["Your depth", t.shape.map(c => `${tradeGroup(c.group)} ${c.before} → ${c.after} (target ${c.target})`).join("; ") + ". Multi-position players can count in more than one group."]] : []),
-        ...(t.theirDrop?.length ? [["They’d also release", names(t.theirDrop)]] : []),
-      ])}
-    </details>`;
-  };
-
   function render(ctx, el) {
     const A = window.WaiverAnalysis;
     const rankings = window.HB_RANKINGS;
@@ -176,35 +127,22 @@
       basis: "the rankings", rank: rankText, sub: (p) => `${posChips(p.groups)} ${esc(p.team)} · ${ageFmt(p.age)} yrs`,
     });
 
+    const moveMeta = p => `${posChips(p.groups)} ${esc(p.team || "")} ${injTag(p)}`;
+    const playerNumbers = p => `${rankText(p)}${p.keeper ? ` · keeper #${p.keeper.rank}` : ""} · ${ageFmt(p.age)} yrs
+      ${p.fpg != null && pointsLeague ? ` · ${fmt1(p.fpg)} FP/G last season` : ""} ${hotTag(p)}`;
     function movesHtml() {
-      const moves = result.moves;
-      const note = `Each add is paired with your weakest player who can go without leaving a position short of starters. A swap has to be a clear dynasty upgrade, about 12 or more ranking spots, before it's listed. Moves are planned in order, so later ones account for earlier ones.${result.me.locked ? ` Protected players are excluded from suggestions.` : ""}`;
-      let body;
-      if (!moves.length) {
-        const best = result.waivers[0];
-        body = `<div class="empty">No clear upgrades on the wire right now. Your weakest active players are close to or better than the best available${best ? `, ${esc(best.name)} (${rankText(best)})` : ""}. Check back after the rookie draft and as rankings change.</div>`;
-      } else {
-        body = moves.map((m, i) => {
-          const add = m.add, drop = m.drop;
-          const why = [];
-          if (m.fills.length) why.push(`<span class="tag fit">Helps ${m.fills.join("/")} depth</span>`);
-          why.push(m.starts ? '<span class="tag fit">Would start</span>' : '<span class="tag">Bench depth</span>');
-          if (drop) why.push(`<span>${add.rank && drop.rank ? `${drop.rank - add.rank} spots higher in the rankings` : "Replaces an unranked player"}</span>`);
-          else why.push("<span>Fills an open roster spot</span>");
-          if (pointsLeague && add.fpg != null && drop && drop.fpg != null) why.push(`<span>${(add.fpg - drop.fpg >= 0 ? "+" : "") + (add.fpg - drop.fpg).toFixed(1)} FP/G last season</span>`);
-          return `<article class="move">
-            <div class="step">${i + 1}</div>
-            <div class="side"><span class="verb add">Add</span><span class="nm">${esc(add.name)}</span>
-              <span class="meta">${posChips(add.groups)} ${esc(add.team)} · ${rankText(add)} · ${ageFmt(add.age)} yrs ${moveTag(add.move)} ${injTag(add)} ${hotTag(add)}</span></div>
-            <div class="arrow" aria-hidden="true">⇄</div>
-            <div class="side drop"><span class="verb drop">${drop ? "Drop" : "Roster spot"}</span><span class="nm">${drop ? esc(drop.name) : "Open"}</span>
-              <span class="meta">${drop ? `${posChips(drop.groups)} ${esc(drop.team)} · ${rankText(drop)} · ${ageFmt(drop.age)} yrs ${injTag(drop)}` : "No drop needed"}</span>
-              </div>
-            <div class="why">${why.join("")}</div>
-          </article>`;
-        }).join("");
-      }
-      return `<section class="section"><div class="section-head"><h2>Recommended moves</h2><p>${esc(note)} <a href="#/${esc(ctx.id)}/settings">Adjust in Settings</a>.</p></div><div class="moves">${body}</div></section>`;
+      const body = DH.waiverCards(result.moves, {
+        meta: moveMeta, playerDetails: playerNumbers,
+        note: "Rank and historical scoring are context, not a forecast for this week.",
+        change: ({add, drop}) => [
+          ...(add.rank && drop?.rank ? [["Dynasty rank change", `${Math.abs(drop.rank - add.rank)} spots ${drop.rank >= add.rank ? "higher" : "lower"}`]] : []),
+          ...(pointsLeague && add.fpg != null && drop?.fpg != null ? [["Last season’s scoring change",
+            `${add.fpg - drop.fpg >= 0 ? "+" : ""}${(add.fpg - drop.fpg).toFixed(1)} FP/G`]] : []),
+        ],
+      });
+      return `<section class="section"><div class="section-head"><h2>Recommended moves</h2></div>
+        <p class="small muted">Review claims in order. Check the deadline and any FAAB cost in Sleeper.</p>
+        <div class="moves">${body || '<div class="empty">No waiver move recommended.</div>'}</div></section>`;
     }
 
     function playerRows() {
@@ -307,11 +245,8 @@
 
     function tradesTab() {
       const fmt = {
-        meta: (id) => { const p = result.info[id]; return `${posChips(p.groups)} ${esc(p.team)} · ${rankText(p)}${p.keeper ? ` <span title="Crowdsourced keeper rank">· keeper #${p.keeper.rank}</span>` : ""} · ${ageFmt(p.age)} yrs ${injTag(p)}`; },
-        value: (v) => Math.round(v).toLocaleString(),
+        meta: moveMeta, playerDetails: playerNumbers, marketSource: TRADE_MODE_NOTE[result.tradeMode],
         partner: (rid) => { const t = DH.teamName(ctx.data, rid), o = DH.ownerName(ctx.data, rid); return o && o !== t ? `${t} · ${o}` : t; },
-        group: tradeGroup,
-        brief: t => DH.nbaTradeBrief(t, result.info, { teams: result.positions[0].teams, marketSource: TRADE_MODE_NOTE[result.tradeMode] }),
       };
       const cards = DH.tradeCards(result.trades, result.info, fmt, result.positions[0].teams);
       const tol = Math.round(Number(opts().tradeTolerance) * 100);
@@ -351,8 +286,6 @@
       lineup: tabs.some((t) => t.id === "matchup") && !ctx.teamGuessed ? matchupHtml(true) : "", lineupTitle: matchupMode() === "lockin" ? "Basketball: what to do in Sleeper" : "Start / sit",
       lineupLink: matchupMode() === "lockin" ? "Open Lock-In grid" : undefined,
       draft: tabs.some((t) => t.id === "draft"), inSeason: tabs.some((t) => t.id === "matchup"), moves: result.moves, trades: result.trades, info: result.info,
-      formatTrade: (v) => Math.round(v).toLocaleString(),
-      tradeBrief: t => DH.nbaTradeBrief(t, result.info, { compact: true }),
     }) : ctx.tab === "team" ? `${positionsHtml()}${playersTab()}` : ctx.tab === "trades" ? tradesTab()
       : ctx.tab === "league" ? leagueTab() : ctx.tab === "settings" ? settingsTab() : ctx.tab === "draft" ? draftHtml()
       : ctx.tab === "matchup" ? matchupHtml() : movesHtml());

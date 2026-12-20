@@ -22,17 +22,18 @@ async function run() {
   const html = env.DH.actionsHtml(ctx, {
     lineup: "<p>Start example</p>", inSeason: true, moves: [{ add: { name: "<Add>" }, drop: { name: "Drop me" }, starts: true }],
     trades: [{ give: ["a"], get: ["b"], partner: 2, fills: ["RB"], myGain: 5, myValue: 98, myMarketDelta: -7, myDrop: ["c"] }],
-    info: { a: { name: "Send" }, b: { name: "Target" }, c: { name: "Release" } }, formatTrade: (v) => String(v),
+    info: { a: { name: "Send" }, b: { name: "Target" }, c: { name: "Release" } },
   });
   for (const text of ["What to do next", "Start example", "&lt;Add&gt;", "Drop me", "&lt;Rival&gt;", "Target",
-    "Modeled starter value +5", "Market value −7", "value given up", "Release"]) assert.ok(html.includes(text), text);
+    "Why it helps you", "give up some dynasty market value", "Also release", "Release"]) assert.ok(html.includes(text), text);
   assert.ok(!html.includes("<Rival>"));
   assert.doesNotMatch(html, /98/);
-  assert.match(html, /Check availability, claim cutoff and any FAAB cost/);
+  assert.match(html, /Why it helps.*Fits into your modeled starting lineup/);
+  assert.doesNotMatch(html, /See the numbers|Market value −7/);
   const noAdvice = env.DH.actionsHtml(ctx, { lineup: "", inSeason: false, moves: [], trades: [], info: {}, formatTrade: String });
   assert.match(noAdvice, /No active weekly matchup/);
-  assert.match(noAdvice, /No add\/drop clears/);
-  assert.match(noAdvice, /No trade clears/);
+  assert.match(noAdvice, /No waiver move recommended/);
+  assert.match(noAdvice, /No trade recommended/);
   assert.doesNotMatch(noAdvice, /href="#\/123\/matchup"/);
   const guessed = env.DH.actionsHtml({ ...ctx, teamGuessed: true }, { moves: [], trades: [] });
   assert.match(guessed, /Choose your team/);
@@ -45,7 +46,7 @@ async function run() {
       { group: "F", before: 12, after: 10, target: 6 }, { group: "C", before: 6, after: 5, target: 4 },
     ], myDrop: ["r"], theirDrop: [] };
   const nbaInfo = { a: { name: "Your <First>" }, b: { name: "Their Guard" }, c: { name: "Your Center" }, r: { name: "<Release>" } };
-  const brief = (t, compact) => env.DH.nbaTradeBrief(t, nbaInfo, { compact, teams: 10 });
+  const brief = (t, compact) => env.DH.tradeBrief(t, nbaInfo, { compact, teams: 10 });
   const fullTrade = brief(nbaTrade, false);
   const topTrade = fullTrade.split("<details")[0];
   for (const label of ["biggest upgrade at guard", "10 forwards left", "5 centers left", "give up some dynasty market value",
@@ -57,6 +58,21 @@ async function run() {
   assert.match(fullTrade, /utility −615/);
   assert.doesNotMatch(brief(nbaTrade, true), /See the numbers|10th of 10|\+625/);
   assert.match(brief({ ...nbaTrade, myStarterGain: -1 }, true), /weakens your starting lineup/);
+
+  const waiver = { add: { name: "<Bench pick>", injury: "Questionable" }, drop: { name: "Drop choice" }, kind: "balance", fixes: ["LB"] };
+  const waiverCards = env.DH.waiverCards([waiver, { add: { name: "Center add" }, fills: ["C"] }], {
+    meta: () => "", playerDetails: () => "Rank 150", note: "Rank is dynasty context.", change: () => [["Difference", "+12"]],
+  });
+  const topWaiver = waiverCards.split("<details")[0];
+  assert.match(topWaiver, /<span class="verb add">Add[\s\S]*&lt;Bench pick&gt;[\s\S]*<span class="verb drop">Drop[\s\S]*Drop choice/);
+  assert.match(topWaiver, /Fills a gap at linebacker/);
+  assert.match(topWaiver, /Check before claiming/);
+  assert.doesNotMatch(topWaiver, /150|\+12|<Bench pick>/);
+  assert.match(waiverCards, /See the numbers[\s\S]*Rank 150/);
+  assert.match(waiverCards, /Open spot. No drop needed./);
+  assert.doesNotMatch(waiverCards, /<details[^>]+ open/);
+  const footballBrief = env.DH.tradeBrief({ ...nbaTrade, myChanges: [["WR", 500]], fills: ["QB"], shape: [] }, nbaInfo);
+  assert.match(footballBrief, /biggest upgrade at wide receiver[\s\S]*help at quarterback/);
 
   for (const l of env.HOME_LEAGUES) {
     load(`data/leagues/${l.id}.js`);
@@ -95,7 +111,7 @@ async function run() {
     env.DH.sports[sport].render({ ...o, tab: "trades" }, el);
     assert.match(el.innerHTML, /Manage protected players/);
     assert.doesNotMatch(el.innerHTML, /data-protect-player|data-lock=/);
-    if (sport === "nba") {
+    {
       assert.match(el.innerHTML, /You give[\s\S]*You get[\s\S]*Why it helps you[\s\S]*See the numbers/);
       assert.doesNotMatch(el.innerHTML, /Fills their|Fair:|Your starters \+/);
     }

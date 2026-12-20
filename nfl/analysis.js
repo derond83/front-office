@@ -41,7 +41,7 @@
   const SHRINK_GAMES = 6; // weighted games of replacement-level production mixed in
 
   // Injury designations that keep a free agent out of suggested moves (he still shows on the wire).
-  const UNAVAILABLE = new Set(["IR", "PUP", "Sus", "NA", "DNR", "COV"]);
+  const UNAVAILABLE = new Set(["Out", "IR", "PUP", "Sus", "NA", "DNR", "COV"]);
 
   const Trades = root.TradeEngine || (typeof require === "function" ? require("../js/trades.js") : null);
   const Draft = root.DraftBoard || (typeof require === "function" ? require("../js/draft.js") : null);
@@ -310,14 +310,17 @@
     // The league's format: 1QB or superflex table, with the TE-premium tier on top when the
     // source has one (Dynasty Daddy doesn't; its base values are used).
     const table = (s, kind, key) => ((s[kind] || {})[key]) || null;
-    const offValue = (pid, s) => {
+    const offValue = (pid, s, unavailable) => {
       const base = table(s, "dynasty", format.base)?.[pid];
       const tep = format.tep ? table(s, "dynasty", format.key) : null;
       const dynasty = tep?.[pid] ?? base?.[0] ?? null;
       const redraft = table(s, "redraft", format.base)?.[pid]?.[0] ?? null;
-      const value = dynasty == null || redraft == null ? (dynasty ?? redraft ?? 0) :
+      const value = unavailable ? (dynasty ?? 0) : dynasty == null || redraft == null ? (dynasty ?? redraft ?? 0) :
         (1 - cfg.winNow) * dynasty + cfg.winNow * redraft;
-      return { value, dynasty, redraft, trend: base?.[1] || 0 };
+      return { value, dynasty, redraft, trend: base?.[1] || 0,
+        dynastyFormat: tep?.[pid] != null ? format.label : (format.base === "sf" ? "Superflex · no TE premium" : "1QB · no TE premium"),
+        dynastyAsOf: s.updated || null,
+      };
     };
     const hasTep = (s) => !format.tep || !!table(s, "dynasty", format.key);
 
@@ -336,12 +339,12 @@
         id, name: p.full_name || `Player ${id}`, team: p.team || "FA", groups, domain,
         age: p.age || null, injury: p.injury_status || null, depth: p.depth_chart_position || null,
         trending: trending.get(id) || 0, searchRank: p.search_rank || 1e9, rookie: p.years_exp === 0,
-        locked: locked.has(id), value: 0, norm: 0,
+        locked: locked.has(id), unavailable: UNAVAILABLE.has(p.injury_status), value: 0, norm: 0,
       };
       if (domain === "off") {
-        const v = offValue(id, src);
-        Object.assign(base, { value: v.value, dynasty: v.dynasty, redraft: v.redraft, trend: v.trend });
-        if (other) base.compare = { label: other[1].label, ...offValue(id, other[1]) };
+        const v = offValue(id, src, base.unavailable);
+        Object.assign(base, v);
+        if (other) base.compare = { label: other[1].label, ...offValue(id, other[1], base.unavailable) };
       } else if (domain === "idp") {
         const v = idpVals.players[id];
         if (v) {
@@ -487,6 +490,7 @@
 
     // Best way to make room for `add` on roster `ids`. Returns null if nothing works.
     function bestDrop(add, ids, protectedIds) {
+      if (add.unavailable) return null;
       const before = shortfalls(ids);
       const room = ids.length < maxActive;
       const tries = room ? [null] : ids.filter((id) => !protectedIds.has(id));
@@ -498,6 +502,9 @@
         const fixes = shortTotal(before) - shortTotal(s);
         const drop = dropId ? info[dropId] : null;
         if (drop && !drop.domain) continue; // kickers / team defenses: nothing values them
+        // Short-term tuning isn't permission to waive known dynasty value just because a player is out.
+        if (cfg.winNow > 0 && drop?.unavailable && drop.dynasty > 0 &&
+            (add.domain !== "off" || add.dynasty == null || add.dynasty < drop.dynasty)) continue;
         let kind;
         if (!drop) kind = "open";
         else if (fixes > 0) {
@@ -526,7 +533,7 @@
     const usedFa = new Set();
     // The best 100 free agents on each side of the ball (the IDP wire is deep).
     const candidates = ["off", "idp"].flatMap((side) => pool
-      .filter((p) => p.domain === side && !UNAVAILABLE.has(p.injury))
+      .filter((p) => p.domain === side && !p.unavailable)
       .sort((a, b) => b.value - a.value).slice(0, 100));
     for (let step = 0; step < 6; step++) {
       const nd = needsFor(roster);
@@ -582,7 +589,7 @@
       groupStrength: (ids) => Object.fromEntries(OFFENSE.map((g) => [g, strength(ids, g)])),
       needs: needsFor,
       groupsOf: (id) => info[id].groups,
-      tradeable: (id) => info[id].dynasty > 0 && !UNAVAILABLE.has(info[id].injury),
+      tradeable: (id) => info[id].dynasty > 0 && !info[id].unavailable,
       offerable: (id) => !locked.has(id),
       targets: Object.fromEntries(OFFENSE.map((g) => [g, target(g)])),
       starters: Object.fromEntries(OFFENSE.map((g) => [g, startersPer[g]])),

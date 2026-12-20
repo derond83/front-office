@@ -41,7 +41,11 @@
             (projections[r.player_id] = projections[r.player_id] || []).push({ d: r.date, opp: r.opponent, gid: r.game_id, s: st });
           }
         }
-        cache.set(key, { at: Date.now(), verified: Array.isArray(schedule) && schedule.length > 0 && Array.isArray(stats), schedule: schedule || (have && have.schedule), stats: stats || (have && have.stats), projections: projections || (have && have.projections) });
+        const now = Date.now();
+        cache.set(key, { at: now, verified: Array.isArray(schedule) && schedule.length > 0 && Array.isArray(stats), schedule: schedule || have?.schedule, stats: stats || have?.stats,
+          scheduleAt: Array.isArray(schedule) ? now : have?.scheduleAt,
+          statsAt: Array.isArray(stats) ? now : have?.statsAt,
+          projections: projections || have?.projections });
         cache.delete(`${key}:pending`);
         rerender();
       }).catch(() => cache.delete(`${key}:pending`));
@@ -53,7 +57,7 @@
   // Coming back to the tab: reload anything stale (the rerender asks for it).
   let onScreen = null;
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && onScreen && ["team", "matchup"].includes(onScreen.tab) && document.body.contains(onScreen.el)) onScreen.rerender();
+    if (document.visibilityState === "visible" && onScreen && ["today", "team", "matchup"].includes(onScreen.tab) && document.body.contains(onScreen.el)) onScreen.rerender();
   });
 
   /** Locks you've marked for this league and week (Sleeper only shows a lock once the player's next game starts). */
@@ -202,16 +206,16 @@
     const holdNow = P.decisions.filter((d) => d.rec === "hold");
     const ins = T.startNow.filter((x) => !x.already);
     const outs = curOpen.filter((id) => !placedToday.has(id) && !lockNow.some((d) => d.pid === id));
-    const lockBtn = (d) => `<button type="button" class="more small-btn" data-lockin="${d.lockSlot}" data-pid="${esc(d.pid)}" data-pts="${d.x}" data-date="${esc(d.game.date)}" title="Mark him as locked in Sleeper">Locked in</button>`;
+    const lockBtn = (d) => `<button type="button" class="more small-btn" data-lockin="${d.lockSlot}" data-pid="${esc(d.pid)}" data-pts="${d.x}" data-date="${esc(d.game.date)}" title="Record a lock you already made in Sleeper">Record lock</button>`;
     const todo = [];
     const moveNote = (d) => d.moveFrom == null || slots[d.moveFrom] === slots[d.lockSlot] ? "" : ` <span class="small"><strong>Move him from ${esc(DH.fmt.slot(slots[d.moveFrom]))} to ${esc(DH.fmt.slot(slots[d.lockSlot]))} first</strong>, then lock, so ${esc(DH.fmt.slot(slots[d.moveFrom]))} stays open.</span>`;
     for (const d of lockNow) todo.push(`<li class="todo todo-lock"><span class="rec rec-lock">Lock</span><span class="todo-body">${who(d.pid)} <span class="small muted">${esc(DH.fmt.slot(slots[d.lockSlot]))}</span>
-      <span class="small">${f1(d.x)}${d.why === "last" ? " · no games left" : ` vs target ${f1(d.target)}`}</span>${moveNote(d)}</span>${lockBtn(d)}</li>`);
+      <span class="small">${f1(d.x)}${d.why === "last" ? " · no games left" : ` vs target ${f1(d.target)}`}</span> <span class="small muted">Lock in Sleeper before changing the lineup.</span>${moveNote(d)}</span>${lockBtn(d)}</li>`);
     for (const x of ins) {
       const from = me.ps[x.pid].slot == null ? "from the bench" : `from ${esc(DH.fmt.slot(slots[me.ps[x.pid].slot]))}`;
       const g = P.info[x.pid].todayGame;
       todo.push(`<li class="todo"><span class="rec rec-start">Start</span><span class="todo-body">${who(x.pid)} <span class="small muted">at ${esc(DH.fmt.slot(slots[x.slot]))}, ${from}</span>
-        <span class="small">${g.home ? "vs" : "@"} ${esc(g.opp)} today</span></span></li>`);
+        <span class="small">${g.home ? "vs" : "@"} ${esc(g.opp)} today · set before tipoff</span></span></li>`);
     }
     for (const id of outs) {
       const d = holdNow.find((x) => x.pid === id);
@@ -241,12 +245,14 @@
       return DH.privateDecisionPanel(ctx, decisions.length ? { sport: "nba", season, week, checkedAt, decisions } : null);
     };
     if (sp.compact) {
-      if (!myM || !Array.isArray(myM.starters) || !cache.get(mkey)?.at || !Array.isArray(wk.stats) || !(wk.schedule || []).length) {
+      const withinWindow = (at) => Number.isFinite(at) && Date.now() - at <= STALE;
+      if (!myM || !Array.isArray(myM.starters) || !withinWindow(cache.get(mkey)?.at) ||
+        !withinWindow(wk.scheduleAt) || !withinWindow(wk.statsAt) || !(wk.schedule || []).length) {
         return '<p class="muted">Waiting for current starters, games, or box scores. Review Lock-In in the full matchup.</p>';
       }
       if (!todo.length) return "<p>No lineup or Lock-In change recommended right now.</p>" + log();
       return `<ol class="todos action-locks">${todo.slice(0, 3).join("")}</ol>
-        <p class="small muted">${todo.length > 3 ? `${todo.length - 3} more in the full matchup. ` : ""}Make the change in Sleeper. Lock decisions are time-sensitive.</p>` + log();
+        <p class="small muted">${todo.length > 3 ? `${todo.length - 3} more in the full matchup. ` : ""}Follow the listed order in Sleeper. Confirm any Lock-In cutoff there.</p>` + log();
     }
     const checklist = `<section class="card section checklist"><div class="section-head"><h2>Today's checklist · ${dayName(today)}</h2>
         <p>Do these in Sleeper, in this order: locks first, then lineup moves. A starter's lock target is the score where locking him now ${P.goal === "win" ? "wins this matchup at least as often as holding his slot open (when the matchup isn't already decided either way; then it's the score worth the most points)" : "is worth as many points to your week as holding his slot open"}${sp.cushion ? `; you lock anything within ${f1(sp.cushion)} points of it` : ""}. Targets are recalculated each time you open this page, as games finish and slots fill.</p></div>
@@ -269,12 +275,12 @@
           <div class="dec-text"><div>${who(d.pid)} <span class="muted small">${esc(DH.fmt.slot(slots[d.slot]))}</span></div>
           <div class="small">Scored <strong>${f1(d.x)}</strong>${d.why === "last" ? "" : ` (lock target ${f1(d.target)})`} ${dayName(g.date)} ${g.home ? "vs" : "@"} ${esc(g.opp)} · games left: ${left(info)}${d.left ? ` · ${pct(d.pBeat)} chance a later game beats it` : ""}</div>
           <div class="small muted">${why}${d.rec === "lock" && d.moveFrom != null ? ` Lock him at ${esc(DH.fmt.slot(slots[d.lockSlot]))}, not ${esc(DH.fmt.slot(slots[d.moveFrom]))}: ${esc(DH.fmt.slot(slots[d.moveFrom]))} can take more of your players.` : ""}</div></div></div>
-        <button type="button" class="more" data-lockin="${d.rec === "lock" ? d.lockSlot : d.slot}" data-pid="${esc(d.pid)}" data-pts="${d.x}" data-date="${esc(g.date)}" title="Mark him as locked in Sleeper">Locked in</button>
+        <button type="button" class="more" data-lockin="${d.rec === "lock" ? d.lockSlot : d.slot}" data-pid="${esc(d.pid)}" data-pts="${d.x}" data-date="${esc(g.date)}" title="Record a lock you already made in Sleeper">Record lock</button>
       </li>`;
     }).join("");
     const benchScored = Object.values(P.info).filter((i) => i.candidate && (i.slot == null)).map((i) => i.pid);
     const lockSec = `<details class="section fold"${P.decisions.length ? "" : " hidden"}><summary><h2>Why: the lock calls in detail</h2></summary>
-        <p class="small muted">Starters with a finished game you can still lock. The odds come from his last ${window.LockIn.DEFAULTS.nHist} games, adjusted for each remaining matchup's projection and his injury status; the call also weighs what your other players could still put in that slot. Tap Locked in after you lock him in Sleeper.</p>
+        <p class="small muted">Starters with a finished game you can still lock. The odds come from his last ${window.LockIn.DEFAULTS.nHist} games, adjusted for each remaining matchup's projection and his injury status; the call also weighs what your other players could still put in that slot. Tap Record lock only after you lock him in Sleeper.</p>
       ${decisions ? `<ol class="decisions">${decisions}</ol>` : '<div class="empty">Nothing to decide right now: none of your starters has a finished game waiting.</div>'}
       ${benchScored.length ? `<p class="small muted">Played on your bench, so it can't be locked: ${benchScored.map((id) => esc(pname(id))).join(", ")}.</p>` : ""}</details>`;
 

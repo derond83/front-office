@@ -8,9 +8,7 @@
   const GROUP_NAMES = { QB: "Quarterbacks", RB: "Running backs", WR: "Receivers", TE: "Tight ends", DL: "Defensive line", LB: "Linebackers", DB: "Defensive backs" };
   // Sleeper depth chart spots that usually mean a box player (tackles and sacks).
   const BOX = new Set(["SS", "NB", "MLB", "ILB", "LILB", "RILB", "WLB", "SLB", "LB"]);
-  const TABS = [{ id: "team", label: "Team" }, { id: "league", label: "League" }, { id: "moves", label: "Moves" },
-    { id: "trades", label: "Trades" }, { id: "draft", label: "Draft" }, { id: "matchup", label: "Matchup" },
-    { id: "settings", label: "Settings", icon: "gear" }];
+  const TABS = DH.leagueTabs;
   const TRADE_KNOBS = {
     tradeMinValue: { label: "Value-only trades", min: 0.05, max: 0.4, step: 0.01, fmt: (v) => `+${Math.round(v * 100)}% or more`,
       help: "When a trade doesn't improve your starters, how much more value you must get back than you give. Surplus players (non-starters beyond your target at their position) count at half value." },
@@ -30,7 +28,7 @@
   function knobs(result) {
     const k = {
       winNow: { label: "Win now ↔ dynasty", min: 0, max: 1, step: 0.1, fmt: (v) => (v === 0 ? "Dynasty" : v === 1 ? "This season" : `${Math.round(v * 100)}% now`),
-        help: `0 is pure dynasty value. Moving right blends in redraft values for offense${result.hasIdp ? " and leans IDP toward this season, with less age discount" : ""}.` },
+        help: `0 is pure dynasty value. Moving right blends in redraft values for available offensive players${result.hasIdp ? " and leans IDP toward this season, with less age discount" : ""}.` },
     };
     if (result.hasIdp) Object.assign(k, {
       idpSpots: { label: "IDP roster spots", min: Math.max(0, result.idpSlots.length), max: Math.min(result.maxActive, result.idpSlots.length + 8), step: 1,
@@ -53,8 +51,8 @@
     const opts = () => ({ ...A.DEFAULTS, ...(ctx.store.get("options", {}) || {}) });
     let result = null;
     const analyze = () => {
-      // Search trades only for the Team action cards and the Trades tab.
-      result = A.analyze(ctx.data, values, idp, ctx.rosterId, { ...opts(), locked: [...locked], trades: ["team", "trades"].includes(ctx.tab) });
+      // Search trades only for Today and the Trades tab.
+      result = A.analyze(ctx.data, values, idp, ctx.rosterId, { ...opts(), locked: [...locked], trades: ["today", "trades"].includes(ctx.tab) });
       return result;
     };
     analyze();
@@ -72,6 +70,11 @@
       const par = p.par == null ? "" : ` <span class="par" title="Points per game above a waiver-level player at his position">${p.par >= 0 ? "+" : "−"}${Math.abs(p.par).toFixed(1)}</span>`;
       return `<span class="val">${p.value.toFixed(1)}<small>pts/g</small></span>${par}`;
     };
+    const rosterValue = (p) => p.domain === "off"
+      ? `<span class="val">${p.dynasty == null ? "–" : int(p.dynasty)}</span>
+        ${p.dynasty == null || Math.round(p.dynasty) !== Math.round(p.value)
+          ? `<small class="valuation-note">Model ${p.value ? int(p.value) : "–"}</small>` : ""}`
+      : valueCell(p);
     const trendTag = (p) => {
       if (p.domain !== "off" || !p.trend) return "";
       return p.trend > 0 ? `<span class="mv-up" title="Change in the last month">▲${int(p.trend)}</span>` : `<span class="mv-down" title="Change in the last month">▼${int(-p.trend)}</span>`;
@@ -96,9 +99,20 @@
     const detailRow = (p, cols) => {
       let body;
       if (p.domain === "off") {
-        const line = (label, v) => `<tr><td>${esc(label)}</td><td class="num">${v.dynasty ? int(v.dynasty) : "–"}</td><td class="num">${v.redraft ? int(v.redraft) : "–"}</td><td class="num">${v.trend ? (v.trend > 0 ? "+" : "") + int(v.trend) : "–"}</td></tr>`;
-        body = `<table><thead><tr><th>Source</th><th class="num">Dynasty</th><th class="num">Redraft</th><th class="num">30-day change</th></tr></thead><tbody>
-          ${line(result.source.label, p)}${p.compare ? line(p.compare.label, p.compare) : ""}</tbody></table>`;
+        const num = (n) => Number.isFinite(n) ? int(n) : "–";
+        const line = (label, v) => `<tr><td>${esc(label)}<small class="valuation-note">
+          ${esc(v.dynastyFormat)}${v.dynastyAsOf ? ` · dynasty snapshot ${esc(v.dynastyAsOf)}` : ""}</small></td>
+          <td class="num">${num(v.dynasty)}</td><td class="num">${num(v.redraft)}</td></tr>`;
+        const blend = p.unavailable
+          ? `${esc(p.injury)} · Redraft excluded while unavailable. Raw dynasty is retained; no immediate lineup help.`
+          : p.dynasty != null && p.redraft != null
+          ? `Win-now is ${pct(result.cfg.winNow)}; the model weights redraft by that share.`
+          : "One input is missing, so the model uses the available value.";
+        body = `<p class="small"><strong>Model value: ${num(p.value)}</strong> · ${blend}</p>
+          <table><thead><tr><th>Source and dynasty format</th><th class="num">Raw dynasty</th><th class="num">Redraft</th></tr></thead><tbody>
+          ${line(result.source.label, p)}${p.compare ? line(p.compare.label, p.compare) : ""}</tbody></table>
+          <p class="small muted">Compare raw dynasty only against the same source, format and date. Redraft values are supplied via Dynasty Daddy.</p>`;
+
       } else if (p.domain === "idp" && p.idp) {
         const m = p.idp.model, fp = p.idp.fp;
         const lines = m ? m.lines.map((l) => `<tr><td>${l.season}</td><td class="num">${l.gp}</td><td class="num">${pct(l.snapShare)}</td><td class="num">${l.tklPg.toFixed(1)}</td><td class="num">${l.sacks}</td><td class="num">${l.ints}</td><td class="num">${l.ppg.toFixed(1)}</td><td class="num">${l.adjPpg.toFixed(1)}</td></tr>`).join("") : "";
@@ -115,7 +129,7 @@
     const lockBtn = (p) => DH.lockBtn(locked, p);
 
     // ---------- Regions ----------
-    function headHtml() {
+    function headerParts() {
       const L = ctx.data.league, st = ctx.data.state || {};
       const meta = `Sleeper · ${L.season} dynasty · ${L.total_rosters} teams · ${result.format.label}${result.hasIdp ? " · IDP" : ""}${st.week && st.season_type === "regular" ? ` · week ${st.week}` : ""}`;
       const extra = Object.values(values.sources).map((s) => `${esc(s.label)}, ${esc(s.updated || "?")}`);
@@ -127,7 +141,7 @@
         if (fpAny) extra.push(`FantasyPros dynasty IDP, ${esc(fpAny.updated)} (${fpAny.experts} experts)`);
       }
       const warns = [...(values.warnings || []), ...(result.hasIdp && idp ? idp.warnings || [] : [])];
-      return DH.leagueHead(ctx, { meta }) + DH.sourceLine(ctx, extra) + DH.warnBanner(warns);
+      return { head: DH.leagueHead(ctx, { meta }) + DH.warnBanner(warns), source: DH.sourceLine(ctx, extra) };
     }
 
     function summaryHtml() {
@@ -297,7 +311,7 @@
         if (mine) action = slot === "TX" || slot === "IR" ? '<span class="muted small">Never dropped</span>' : lockBtn(p);
         else {
           const d = p.drop && p.drop !== "open" ? result.info[p.drop] : null;
-          action = p.drop === "open" ? '<span class="muted">Open spot</span>'
+          action = p.unavailable ? '<span class="muted">Unavailable now</span>' : p.drop === "open" ? '<span class="muted">Open spot</span>'
             : d ? `${esc(d.name)} <span class="muted">${d.domain === "off" ? int(d.value) : d.value.toFixed(1)}</span>${p.dropKind === "balance" ? ' <span class="tag warn">depth</span>' : ""}`
             : '<span class="muted">Not an upgrade</span>';
         }
@@ -307,24 +321,24 @@
           <td class="num muted">${rank}</td>
           <td class="slot">${mine ? esc(DH.fmt.slot(slot)) : '<span class="muted">FA</span>'}</td>
           <td>${nameCell(p)}</td><td>${posChips(p.groups)}</td>
-          <td class="num">${ageFmt(p.age)}</td><td class="num">${valueCell(p)}</td>
+          <td class="num">${ageFmt(p.age)}</td><td class="num">${rosterValue(p)}</td>
           <td style="white-space:nowrap"><span class="fitbar"><i style="width:${(fit / maxFit * 100).toFixed(0)}%"></i></span>${fit.toFixed(2)}${boost}</td>
           <td>${action}</td>
         </tr>${view.open.has(p.id) ? detailRow(p, 8) : ""}`;
       }).join("") || `<tr><td colspan="8" class="muted">No players match.</td></tr>`;
       const rest = rows.length - shown.length;
       return `<div class="table-wrap"><table>
-          <thead><tr><th class="num">#</th><th>Slot</th><th>Player</th><th>Pos</th><th class="num">Age</th><th class="num">Value</th><th>Fit</th><th>Drop for / keep</th></tr></thead>
+          <thead><tr><th class="num">#</th><th>Slot</th><th>Player</th><th>Pos</th><th class="num">Age</th><th class="num">${view.wirePos === "idp" ? "Model value" : "Raw dynasty"}</th><th>Fit</th><th>Drop for / keep</th></tr></thead>
           <tbody>${body}</tbody></table></div>
         ${rest > 0 ? `<button type="button" class="more" data-more="${shown.length}">Show ${Math.min(PAGE, rest)} more of ${rest}</button>` : ""}`;
     }
 
     function playersTab() {
       const seg = (vals) => vals.map(([v, l]) => `<button type="button" data-pos="${v}" aria-pressed="${view.wirePos === v}">${l}</button>`).join("");
-      const sort = [["value", "Value"], ["fit", "Best fit for my roster"], ["trend", "Rising (30 days)"], ["age", "Youngest first"], ["hot", "Most added on Sleeper"]];
+      const sort = [["value", "Model value"], ["fit", "Best fit for my roster"], ["trend", "Rising (30 days)"], ["age", "Youngest first"], ["hot", "Most added on Sleeper"]];
       return `<section class="section">
         <div class="section-head"><h2>Players</h2>
-          <p>Your roster and the waiver wire in one list, so you can see where each free agent would slot in.${result.hasIdp ? " Offense and IDP are listed separately, since their values aren't on the same scale." : ""} <span class="mine-key">Your players</span> are highlighted; taxi players are hidden unless you show them. Fit is value boosted at positions where you're thin. Lock one of your players to keep him out of drop suggestions.</p></div>
+          <p>Your roster and the waiver wire in one list, so you can see where each free agent would slot in.${result.hasIdp ? " Offense and IDP are listed separately, since their values aren't on the same scale." : ""} <span class="mine-key">Your players</span> are highlighted; taxi players are hidden unless you show them. The raw dynasty column is not blended. The model can blend in redraft according to Win-now; tap a player to see both sources and how the value was built. Fit is value boosted for roster needs. Lock one of your players to keep him out of drop suggestions.</p></div>
         <div class="toolbar">
           <div class="seg" role="group" aria-label="Offense position filter">${seg([["off", "Offense"], ["QB", "QB"], ["RB", "RB"], ["WR", "WR"], ["TE", "TE"]])}</div>
           ${result.hasIdp ? `<div class="seg" role="group" aria-label="IDP position filter">${seg([["idp", "IDP"], ["DL", "DL"], ["LB", "LB"], ["DB", "DB"]])}</div>` : ""}
@@ -359,7 +373,7 @@
           <tbody>${rows}</tbody></table></div>
       </section>
       <footer>
-        <p><strong>Offense.</strong> Values come from <a href="https://keeptradecut.com/dynasty-rankings" target="_blank" rel="noopener">KeepTradeCut</a> or <a href="https://dynasty-daddy.com/" target="_blank" rel="noopener">Dynasty Daddy</a>, picked in the menu at the top, in this league's format: ${esc(result.format.label)}. Superflex is used when the league has a superflex slot or two QB slots; the TE-premium level follows KeepTradeCut's own guidance (TE slots and the TE reception bonus). The other source is shown alongside for comparison. With the win-now setting above 0, redraft values are blended in when present. If only one estimate is available, the model uses it without filling missing values with zero. Trade market comparisons still use dynasty values.</p>
+        <p><strong>Offense.</strong> Values come from <a href="https://keeptradecut.com/dynasty-rankings" target="_blank" rel="noopener">KeepTradeCut</a> or <a href="https://dynasty-daddy.com/" target="_blank" rel="noopener">Dynasty Daddy</a>, picked in the menu at the top, in this league's format: ${esc(result.format.label)}. Superflex is used when the league has a superflex slot or two QB slots; the TE-premium level follows KeepTradeCut's own guidance (TE slots and the TE reception bonus). The other source is shown alongside for comparison. With Win-now above 0, redraft is blended in for available players only. Players listed as out retain dynasty value but are not recommended as adds or trades. If only one estimate is available, the model uses it without filling missing values with zero. Trade market comparisons still use dynasty values.</p>
         ${result.hasIdp ? `<p><strong>IDP.</strong> Neither source values defenders, so IDP value is built from Sleeper stats for the last three seasons, scored with this league's settings. This season counts most. A player's own big plays are mostly replaced by the position average for his snaps, so tackles and sacks drive value. His per-snap production is projected at the snaps he's playing now, short samples are pulled toward a replacement-level player, and value is discounted with age. It's then blended with the free <a href="https://www.fantasypros.com/nfl/rankings/dynasty-lb.php" target="_blank" rel="noopener">FantasyPros dynasty DL / LB / DB rankings</a>: the #k player there is worth what the model's #k player is worth. The unit is roughly points per game; the small number after it is points per game above a waiver-level player at his position.</p>` : ""}
         <p><strong>Moves.</strong> A roster keeps enough players at each position to fill its dedicated starting slots plus one (${Object.entries(result.minDepth).filter(([, v]) => v).map(([g, v]) => `${v} ${g}`).join(", ")}; dual-eligible players count for both).${result.hasIdp ? " Offense and IDP are managed separately: the Settings tab sets how many active roster spots are IDP, and a move only swaps an offensive player for a defender (or back) to restore that split. Every other move stays on one side of the ball and is judged by that side's own values." : ""} Moves can fill a shortfall, but will not trade down in modeled value just to hit a depth target. Taxi and IR players are never dropped, and neither is anyone you lock.</p>
         <p><strong>Refreshing data.</strong> Your league loads live from Sleeper every time you open it. Values${result.hasIdp ? ", IDP stats" : ""} and rankings are refreshed once a day by a scheduled GitHub Action ("Refresh data and deploy" on the repository's Actions tab).</p>
@@ -377,13 +391,14 @@
         });
       }
     function tabBody() {
-      if (ctx.tab === "team") {
+      if (ctx.tab === "today") {
         const available = DH.visibleTabs(TABS, result.rookieDraft, ctx.data.league);
         const draft = available.some((t) => t.id === "draft");
         const inSeason = available.some((t) => t.id === "matchup");
-        return `${DH.actionsHtml(ctx, { lineup: inSeason && !ctx.teamGuessed ? matchupHtml(true) : "", draft, inSeason, moves: result.moves,
-          trades: result.trades, info: result.info, formatTrade: int })}${positionsHtml()}${playersTab()}`;
+        return DH.actionsHtml(ctx, { lineup: inSeason && !ctx.teamGuessed ? matchupHtml(true) : "", draft, inSeason, moves: result.moves,
+          trades: result.trades, info: result.info, formatTrade: int });
       }
+      if (ctx.tab === "team") return `${positionsHtml()}${playersTab()}`;
       if (ctx.tab === "league") return leagueTab();
       if (ctx.tab === "trades") return tradesTab();
       if (ctx.tab === "settings") return settingsTab();
@@ -397,7 +412,8 @@
     function draw() {
       const tabs = DH.visibleTabs(TABS, result.rookieDraft, ctx.data.league);
       DH.settleTab(ctx, tabs);
-      el.innerHTML = `${headHtml()}<div data-r="summary">${summaryHtml()}</div>${DH.subtabs(ctx, tabs)}<div class="stack">${tabBody()}</div>`;
+      const { head, source } = headerParts();
+      el.innerHTML = `${head}${ctx.tab === "today" ? "" : source}${DH.subtabs(ctx, tabs)}${DH.leagueSummaryHtml(ctx, summaryHtml)}<div class="stack">${tabBody()}</div>${ctx.tab === "today" ? source : ""}`;
     }
     // A slider moved: recompute, refresh the summary and readouts, leave the sliders alone.
     function redrawAfterTuning() {

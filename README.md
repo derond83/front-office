@@ -12,11 +12,10 @@ Front Office gives waiver, trade, lineup and rookie-draft advice for Sleeper **d
 
 ## Using it
 
-- **League tabs** across the top switch leagues. Each league has its own address (`#/<league id>/<tab>`), so links,
-  bookmarks and the back button work. Inside a league: **Team** (positional balance, then your roster and the wire
-  in one list), **League** (league value table and how it works), **Moves** (waiver moves), **Trades** (trade ideas),
-  **Draft** (the rookie-draft board, while a rookies-only draft is pending) or **Matchup** (this week's matchup, during
-  the season; the two take turns). **Settings** is the gear link under your team name.
+- **League tabs** across the top switch leagues. A league opens on **Today** for quick decisions. **Lineup**
+  (or **Draft** when a rookies-only draft is pending), **Waivers**, and **Trades** carry the details. **Roster**
+  has positional balance and the player list; **League** has the league value table. Section links and the back
+  button work using `#/<league id>/<tab>`. **Settings** is under your team name. See the [decision UI direction](docs/decision-ui.md).
 - **Settings** (per league, saved in this browser): your team, offensive values source (football), how waiver moves
   and trades are judged, trade values source (basketball), and your locked players.
 - **Leagues page** (top right, or **＋ Add league**). A first visit starts here with a short welcome.
@@ -40,7 +39,7 @@ on Cloudflare's free tier.
 - To add a device, use **Copy sync link** on the Leagues page and open it on the other device (or paste it into "Have
   a sync link"). Its settings replace that browser's. After that, changes go out about 4 seconds after your last edit
   and come in when the app opens or returns to the foreground.
-- What stays per device: which league and tab you're on.
+- What stays per device: which league you're on.
 - If the sync service can't be reached, everything keeps working from the browser's storage and syncs later.
 - **Stop syncing** leaves the synced copy for your other devices; **Delete the synced copy** removes it.
 - Free-tier limits (100,000 reads and 1,000 writes a day, 1 GB) are far beyond what a league's managers use. Saves are

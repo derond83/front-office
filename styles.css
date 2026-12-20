@@ -458,9 +458,12 @@ details.fold[open] > summary { margin-bottom: 4px; }
   .summary .big small { font-size: .8rem; }
   .summary .small { font-size: .74rem; line-height: 1.25; }
 
-  /* Tabs: all five fit */
-  .subtabs { justify-content: space-between; gap: 0; }
-  .subtabs a { padding: 8px 6px; font-size: .92rem; min-height: 42px; }
+  /* All destinations visible at phone widths; no swipe-to-find navigation. */
+  .league-page { gap: 14px; }
+  .subtabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; overflow: visible; }
+  .subtabs a { justify-content: center; margin: 0; padding: 6px 4px; font-size: .92rem; min-height: 44px; }
+  .subtabs a[aria-current] { background: var(--surface); }
+  .subtabs a:focus-visible { outline-offset: -3px; }
 
   /* Scoreboard: you and them side by side, win chance underneath */
   .scoreboard .sb-row { grid-template-columns: 1fr 1fr; gap: 10px 12px; align-items: start; }
@@ -505,14 +508,24 @@ details.fold[open] > summary { margin-bottom: 4px; }
 }
 
 
-/* Compact action cards on the team landing page. */
-.action-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 12px; }
+/* Compact action cards on Today. */
+.action-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .action-card { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
 .action-card h3, .action-card p { margin: 0; }
-.action-card > a { margin-top: auto; padding-block: 8px; }
+.action-card > a { margin-top: auto; min-height: 44px; display: inline-flex; align-items: center; }
+@media (max-width: 820px) { .action-grid { grid-template-columns: minmax(0, 1fr); } }
 .action-list { margin: 0; padding-inline-start: 20px; }
 .action-locks { width: 100%; margin: 0; }
 .action-locks .todo { flex-wrap: wrap; }
+
+.action-status { margin: 0 0 12px; }
+.action-facts { display: grid; gap: 6px; margin: 0; width: 100%; font-size: .92rem; }
+.action-facts > div { display: grid; grid-template-columns: minmax(6rem, 30%) minmax(0, 1fr); gap: 8px; }
+.action-facts dt { font-weight: 600; }
+.action-facts dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.action-facts time { font-weight: 600; color: var(--ink); }
+
+.valuation-note { display: block; color: var(--muted); font-size: .8rem; }
 
 .private-decision-log { margin-block: .65rem; }
 .private-decision-log summary { cursor: pointer; }

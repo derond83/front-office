@@ -155,9 +155,47 @@ async function run() {
     env.DH.sports.nba.render(lockCtx, lockEl);
     await new Promise((resolve) => setImmediate(resolve));
   }
-  assert.match(lockEl.innerHTML, /Start \/ sit \/ lock/);
+  assert.match(lockEl.innerHTML, /Basketball: what to do in Sleeper/);
+  assert.match(lockEl.innerHTML, /Sleeper score[\s\S]*You 0.0/);
+  assert.match(lockEl.innerHTML, /Open lineup details/);
+  assert.match(lockEl.innerHTML, /How Lock-In works/);
+  assert.doesNotMatch(lockEl.innerHTML, /Projected finish|All slots and bench/);
   assert.match(lockEl.innerHTML, /inferred from Sleeper/);
   assert.doesNotMatch(lockEl.innerHTML, /Waiting for current starters/);
+  env.DH.sports.nba.render({ ...lockCtx, tab: "matchup" }, lockEl);
+  const full = lockEl.innerHTML;
+  assert.ok(full.indexOf('class="nba-next"') < full.indexOf("Projected finish"));
+  for (const detail of ["Projected finish", "Today’s lineup by slot", "All slots and bench"]) {
+    assert.ok(full.includes(`<details class="section fold"><summary><h2>${detail}`), detail);
+  }
+  // Same user flow with a score to bank and a bench player to start.
+  const day = new Date(today + "T12:00:00Z"), yesterday = new Date(+day - 86_400_000).toISOString().slice(0, 10);
+  const tomorrow = new Date(+day + 86_400_000).toISOString().slice(0, 10);
+  const lockId = "401", startId = "402", rosterId = 1;
+  const planSchedule = [
+    { game_id: "past", week: gameWeek, date: yesterday, status: "complete", home: { team: "AAA" }, away: { team: "XXX" } },
+    { game_id: "next", week: gameWeek, date: tomorrow, status: "pre_game", home: { team: "AAA" }, away: { team: "XXX" } },
+    { game_id: "now", week: gameWeek, date: today, status: "pre_game", home: { team: "BBB" }, away: { team: "XXX" } },
+  ];
+  env.fetch = async url => ({ ok: true, json: async () => url.includes("/schedule/") ? planSchedule
+    : url.includes("/stats/") ? [{ player_id: lockId, game_id: "past", date: yesterday, stats: { gp: 1, pts: 110 } }] : [] });
+  env.DH.sleeper = { get: async () => [{ roster_id: rosterId, starters: [lockId, "0"], starters_points: [110, 0], points: 110 }] };
+  const planCtx = { ...lockCtx, id: "789", rosterId, tab: "matchup", data: {
+    ...lockCtx.data, state: { ...snap.state, season: "2099" }, league: { roster_positions: ["G", "UTIL"], scoring_settings: { pts: 1 } },
+    rosters: [{ roster_id: rosterId, players: [lockId, startId], starters: [lockId, "0"] }],
+    players: { [lockId]: { full_name: "<Lock player>", team: "AAA" }, [startId]: { full_name: "Start player", team: "BBB" } },
+  } };
+  const planSp = { chips: () => "", groupsOf: () => [], fits: () => true };
+  const drawPlan = () => env.DH.lockinHtml(planCtx, planSp);
+  for (let n = 0; n < 3; n++) { drawPlan(); await new Promise(resolve => setImmediate(resolve)); }
+  const scripted = drawPlan();
+  const verify = scripted.indexOf("First, check Sleeper.");
+  assert.ok(verify >= 0 && verify < scripted.indexOf("Lock finished scores first"));
+  assert.match(scripted, /If still open: Lock &lt;Lock player&gt; for 110.0/);
+  assert.match(scripted, /Before his next tipoff/);
+  assert.match(scripted, /Then set your starters[\s\S]*Start Start player in UTIL[\s\S]*before tipoff/);
+  assert.match(scripted, /Already locked in Sleeper/);
+  assert.doesNotMatch(scripted, /<Lock player>|<strong>Bench /);
   const later = Date.now() + 6 * 60_000;
   env.Date = class extends Date { static now() { return later; } };
   env.fetch = async () => { throw new Error("Offline during refresh"); };
@@ -166,8 +204,8 @@ async function run() {
     env.DH.sports.nba.render(lockCtx, lockEl);
     await new Promise((resolve) => setImmediate(resolve));
   }
-  assert.match(lockEl.innerHTML, /Waiting for current starters/);
-  assert.doesNotMatch(lockEl.innerHTML, /action-locks/);
+  assert.match(lockEl.innerHTML, /Lineup advice unavailable/);
+  assert.doesNotMatch(lockEl.innerHTML, /class="nba-phase"|Your next moves in Sleeper/);
   console.log("Today and Roster passed on both bundled league renderers");
 }
 run().catch((err) => { console.error(err); process.exitCode = 1; });

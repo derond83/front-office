@@ -437,7 +437,7 @@
   DH.actionFacts = (rows) => `<dl class="action-facts">${rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 
   /** A short action view for the team already selected in this league. Advice only. */
-  DH.actionsHtml = function (ctx, { lineup, lineupTitle = "Start / sit", moves, trades, info, draft, inSeason, formatTrade }) {
+  DH.actionsHtml = function (ctx, { lineup, lineupTitle = "Start / sit", lineupLink = "Open full matchup", moves, trades, info, draft, inSeason, formatTrade }) {
     if (ctx.teamGuessed) return `<section class="section next-actions"><h2>What to do next</h2>
       <p><a href="#/${encodeURIComponent(ctx.id)}/settings">Choose your team</a> to see moves for your roster.</p></section>`;
     const href = (tab) => `#/${encodeURIComponent(ctx.id)}/${tab}`;
@@ -466,7 +466,7 @@
       ])}` : "<p>No trade clears your current fairness and roster rules.</p>";
     const first = draft
       ? card("Rookie draft", "<p>Your rookie draft is active or pending. Use the draft board to compare available picks.</p>", "draft", "Open draft board")
-      : inSeason ? card(lineupTitle, lineup, "matchup", "Open full matchup")
+      : inSeason ? card(lineupTitle, lineup, "matchup", lineupLink)
       : card(lineupTitle, "<p>No active weekly matchup. Focus on roster moves and trades.</p>");
     return `<section class="section next-actions" aria-labelledby="next-actions-title">
       <div class="section-head"><h2 id="next-actions-title">What to do next</h2></div>

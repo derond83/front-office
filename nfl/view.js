@@ -8,9 +8,7 @@
   const GROUP_NAMES = { QB: "Quarterbacks", RB: "Running backs", WR: "Receivers", TE: "Tight ends", DL: "Defensive line", LB: "Linebackers", DB: "Defensive backs" };
   // Sleeper depth chart spots that usually mean a box player (tackles and sacks).
   const BOX = new Set(["SS", "NB", "MLB", "ILB", "LILB", "RILB", "WLB", "SLB", "LB"]);
-  const TABS = [{ id: "team", label: "Team" }, { id: "league", label: "League" }, { id: "moves", label: "Moves" },
-    { id: "trades", label: "Trades" }, { id: "draft", label: "Draft" }, { id: "matchup", label: "Matchup" },
-    { id: "settings", label: "Settings", icon: "gear" }];
+  const TABS = DH.leagueTabs;
   const TRADE_KNOBS = {
     tradeMinValue: { label: "Value-only trades", min: 0.05, max: 0.4, step: 0.01, fmt: (v) => `+${Math.round(v * 100)}% or more`,
       help: "When a trade doesn't improve your starters, how much more value you must get back than you give. Surplus players (non-starters beyond your target at their position) count at half value." },
@@ -53,8 +51,8 @@
     const opts = () => ({ ...A.DEFAULTS, ...(ctx.store.get("options", {}) || {}) });
     let result = null;
     const analyze = () => {
-      // Search trades only for the Team action cards and the Trades tab.
-      result = A.analyze(ctx.data, values, idp, ctx.rosterId, { ...opts(), locked: [...locked], trades: ["team", "trades"].includes(ctx.tab) });
+      // Search trades only for Today and the Trades tab.
+      result = A.analyze(ctx.data, values, idp, ctx.rosterId, { ...opts(), locked: [...locked], trades: ["today", "trades"].includes(ctx.tab) });
       return result;
     };
     analyze();
@@ -115,7 +113,7 @@
     const lockBtn = (p) => DH.lockBtn(locked, p);
 
     // ---------- Regions ----------
-    function headHtml() {
+    function headerParts() {
       const L = ctx.data.league, st = ctx.data.state || {};
       const meta = `Sleeper · ${L.season} dynasty · ${L.total_rosters} teams · ${result.format.label}${result.hasIdp ? " · IDP" : ""}${st.week && st.season_type === "regular" ? ` · week ${st.week}` : ""}`;
       const extra = Object.values(values.sources).map((s) => `${esc(s.label)}, ${esc(s.updated || "?")}`);
@@ -127,7 +125,7 @@
         if (fpAny) extra.push(`FantasyPros dynasty IDP, ${esc(fpAny.updated)} (${fpAny.experts} experts)`);
       }
       const warns = [...(values.warnings || []), ...(result.hasIdp && idp ? idp.warnings || [] : [])];
-      return DH.leagueHead(ctx, { meta }) + DH.sourceLine(ctx, extra) + DH.warnBanner(warns);
+      return { head: DH.leagueHead(ctx, { meta }) + DH.warnBanner(warns), source: DH.sourceLine(ctx, extra) };
     }
 
     function summaryHtml() {
@@ -376,13 +374,14 @@
         });
       }
     function tabBody() {
-      if (ctx.tab === "team") {
+      if (ctx.tab === "today") {
         const available = DH.visibleTabs(TABS, result.rookieDraft, ctx.data.league);
         const draft = available.some((t) => t.id === "draft");
         const inSeason = available.some((t) => t.id === "matchup");
-        return `${DH.actionsHtml(ctx, { lineup: inSeason && !ctx.teamGuessed ? matchupHtml(true) : "", draft, inSeason, moves: result.moves,
-          trades: result.trades, info: result.info, formatTrade: int })}${positionsHtml()}${playersTab()}`;
+        return DH.actionsHtml(ctx, { lineup: inSeason && !ctx.teamGuessed ? matchupHtml(true) : "", draft, inSeason, moves: result.moves,
+          trades: result.trades, info: result.info, formatTrade: int });
       }
+      if (ctx.tab === "team") return `${positionsHtml()}${playersTab()}`;
       if (ctx.tab === "league") return leagueTab();
       if (ctx.tab === "trades") return tradesTab();
       if (ctx.tab === "settings") return settingsTab();
@@ -396,7 +395,8 @@
     function draw() {
       const tabs = DH.visibleTabs(TABS, result.rookieDraft, ctx.data.league);
       DH.settleTab(ctx, tabs);
-      el.innerHTML = `${headHtml()}<div data-r="summary">${summaryHtml()}</div>${DH.subtabs(ctx, tabs)}<div class="stack">${tabBody()}</div>`;
+      const { head, source } = headerParts();
+      el.innerHTML = `${head}${ctx.tab === "today" ? "" : source}${DH.subtabs(ctx, tabs)}${DH.leagueSummaryHtml(ctx, summaryHtml)}<div class="stack">${tabBody()}</div>${ctx.tab === "today" ? source : ""}`;
     }
     // A slider moved: recompute, refresh the summary and readouts, leave the sliders alone.
     function redrawAfterTuning() {

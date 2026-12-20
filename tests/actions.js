@@ -13,6 +13,11 @@ async function run() {
     "data/nfl/players.js", "data/nfl/values.js", "data/nfl/idp.js", "data/nfl/proj.js", "nfl/analysis.js", "nfl/view.js",
     "data/nba/players.js", "data/nba/rankings.js", "data/nba/keeper.js", "data/nba/proj.js", "nba/analysis.js", "nba/view.js"]) load(file);
 
+  const tabsFor = (status, draft = null) => env.DH.visibleTabs(env.DH.leagueTabs, draft, { status }).map(t => t.id).join(",");
+  assert.equal(tabsFor("post_season"), "today,matchup,moves,trades,team,league,settings");
+  assert.equal(tabsFor("complete"), "today,moves,trades,team,league,settings");
+  assert.equal(tabsFor("pre_draft", {}), "today,draft,moves,trades,team,league,settings");
+
   const ctx = { id: "123", data: { rosters: [{ roster_id: 2, owner_id: "o" }], users: [{ user_id: "o", team_name: "<Rival>" }] }, source: "live" };
   const html = env.DH.actionsHtml(ctx, {
     lineup: "<p>Start example</p>", inSeason: true, moves: [{ add: { name: "<Add>" }, drop: { name: "Drop me" }, starts: true }],
@@ -37,7 +42,7 @@ async function run() {
     const el = { innerHTML: "" };
     const data = { ...snap, players: sport === "nfl" ? env.SLEEPER_PLAYERS_NFL : env.SLEEPER_PLAYERS_NBA,
       league: { ...snap.league, status: "in_season" } };
-    const o = { id: l.id, data, rosterId: data.rosters[0].roster_id, entry: l, tab: "team", source: "snapshot",
+    const o = { id: l.id, data, rosterId: data.rosters[0].roster_id, entry: l, tab: "today", source: "snapshot",
       fetched: snap.fetched, store: { get: (k, v) => k === "options" ? { matchupMode: "all" } : v, set() {} },
       rerender() {} };
     env.DH.sleeper = { get: async () => data.matchups.teams };
@@ -47,6 +52,13 @@ async function run() {
     env.DH.sports[sport].render(o, el);
     for (const label of ["What to do next", "Start / sit", "Add / drop", "Trades"]) assert.ok(el.innerHTML.includes(label), sport + " " + label);
     assert.match(el.innerHTML, /Open full matchup/);
+    assert.match(el.innerHTML, /aria-current="page"><span>Today/);
+    assert.ok(el.innerHTML.indexOf("What to do next") < el.innerHTML.indexOf("Data sources"));
+    assert.doesNotMatch(el.innerHTML, /data-r="summary"|data-r="players"/);
+    env.DH.sports[sport].render({ ...o, tab: "team" }, el);
+    assert.match(el.innerHTML, /aria-current="page"><span>Roster/);
+    assert.match(el.innerHTML, /data-r="players"/);
+    assert.doesNotMatch(el.innerHTML, /What to do next/);
     assert.doesNotMatch(el.innerHTML, /undefined|NaN/);
   }
   // Exercise the same rendering entry point as the NFL Team and Matchup tabs:
@@ -110,7 +122,7 @@ async function run() {
   env.fetch = async (url) => ({ ok: true, json: async () => url.includes("/schedule/") ? schedule : [] });
   env.DH.sleeper = { get: async () => snap.matchups.teams };
   const lockCtx = { id: nba.id, data: { ...snap, players, league: { ...snap.league, status: "in_season" } }, entry: nba,
-    rosterId: snap.rosters[0].roster_id, tab: "team", source: "live", store: { get: (k, d) => d, set() {} }, rerender() {} };
+    rosterId: snap.rosters[0].roster_id, tab: "today", source: "live", store: { get: (k, d) => d, set() {} }, rerender() {} };
   const lockEl = { innerHTML: "" };
   for (let attempt = 0; attempt < 3; attempt++) {
     env.DH.sports.nba.render(lockCtx, lockEl);
@@ -119,6 +131,6 @@ async function run() {
   assert.match(lockEl.innerHTML, /Start \/ sit \/ lock/);
   assert.match(lockEl.innerHTML, /action-locks|No lineup or Lock-In change/);
   assert.doesNotMatch(lockEl.innerHTML, /Waiting for current starters/);
-  console.log("Action cards passed on both bundled league Team renderers");
+  console.log("Today and Roster passed on both bundled league renderers");
 }
 run().catch((err) => { console.error(err); process.exitCode = 1; });

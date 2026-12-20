@@ -6,9 +6,7 @@
   const PAGE = 30;
   const AUTO_MAX = 80; // rows shown before "Show more" when reaching for your last player
   const NAMES = { G: "Guards", F: "Forwards", C: "Centers" };
-  const TABS = [{ id: "team", label: "Team" }, { id: "league", label: "League" }, { id: "moves", label: "Moves" },
-    { id: "trades", label: "Trades" }, { id: "draft", label: "Draft" }, { id: "matchup", label: "Matchup" },
-    { id: "settings", label: "Settings", icon: "gear" }];
+  const TABS = DH.leagueTabs;
   // Which Sleeper positions can fill each starting slot (for the Matchup tab).
   const SLOT_POS = { PG: ["PG"], SG: ["SG"], SF: ["SF"], PF: ["PF"], C: ["C"], G: ["PG", "SG", "G"], F: ["SF", "PF", "F"],
     UTIL: ["PG", "SG", "SF", "PF", "C", "G", "F"] };
@@ -50,10 +48,10 @@
     const opts = () => ({ ...A.DEFAULTS, ...(ctx.store.get("options", {}) || {}) });
     const matchupMode = () => (opts().matchupMode === "all" ? "all" : "lockin");
     let result;
-    // Search trades only for the Team action cards and the Trades tab.
+    // Search trades only for Today and the Trades tab.
     const keeper = window.HB_KEEPER || null;
     const analyze = () => (result = A.analyze(ctx.data, rankings.players, ctx.rosterId,
-      { ...opts(), locked: [...locked], trades: ["team", "trades"].includes(ctx.tab), keeper: keeper ? keeper.players : null }));
+      { ...opts(), locked: [...locked], trades: ["today", "trades"].includes(ctx.tab), keeper: keeper ? keeper.players : null }));
     analyze();
     const scoring = ctx.data.league.scoring_settings || {};
     const pointsLeague = !!(scoring.pts || scoring.reb || scoring.ast);
@@ -77,12 +75,12 @@
         <span>${gp}${link}</span></div></td></tr>`;
     };
 
-    function headHtml() {
+    function headerParts() {
       const L = ctx.data.league;
       const meta = `Sleeper · ${L.season} dynasty · ${L.total_rosters} teams · ${pointsLeague ? "points" : "categories"} scoring`;
       const extra = [`Hashtag Basketball dynasty rankings, ${esc(rankings.updated)} (${rankings.players.length} players)`];
       if (keeper) extra.push(`Hashtag Basketball keeper values (crowdsourced, ${Number(keeper.votes || 0).toLocaleString()} votes), ${esc(keeper.updated)}, used for trades`);
-      return DH.leagueHead(ctx, { meta }) + DH.sourceLine(ctx, extra) + DH.warnBanner([...(rankings.warnings || []), ...((keeper && keeper.warnings) || [])]);
+      return { head: DH.leagueHead(ctx, { meta }) + DH.warnBanner([...(rankings.warnings || []), ...((keeper && keeper.warnings) || [])]), source: DH.sourceLine(ctx, extra) };
     }
 
     function summaryHtml() {
@@ -303,11 +301,11 @@
       </footer>`;
     }
 
-    const tabBody = () => (ctx.tab === "team" ? `${DH.actionsHtml(ctx, {
+    const tabBody = () => (ctx.tab === "today" ? DH.actionsHtml(ctx, {
       lineup: tabs.some((t) => t.id === "matchup") && !ctx.teamGuessed ? matchupHtml(true) : "", lineupTitle: matchupMode() === "lockin" ? "Start / sit / lock" : "Start / sit",
       draft: tabs.some((t) => t.id === "draft"), inSeason: tabs.some((t) => t.id === "matchup"), moves: result.moves, trades: result.trades, info: result.info,
       formatTrade: (v) => Math.round(v).toLocaleString(),
-    })}${positionsHtml()}${playersTab()}` : ctx.tab === "trades" ? tradesTab()
+    }) : ctx.tab === "team" ? `${positionsHtml()}${playersTab()}` : ctx.tab === "trades" ? tradesTab()
       : ctx.tab === "league" ? leagueTab() : ctx.tab === "settings" ? settingsTab() : ctx.tab === "draft" ? draftHtml()
       : ctx.tab === "matchup" ? matchupHtml() : movesHtml());
     function matchupHtml(compact = false) {
@@ -325,7 +323,8 @@
     }
     const tabs = DH.visibleTabs(TABS, result.rookieDraft, ctx.data.league);
     DH.settleTab(ctx, tabs);
-    el.innerHTML = `${headHtml()}<div data-r="summary">${summaryHtml()}</div>${DH.subtabs(ctx, tabs)}<div class="stack">${tabBody()}</div>`;
+    const { head, source } = headerParts();
+    el.innerHTML = `${head}${ctx.tab === "today" ? "" : source}${DH.subtabs(ctx, tabs)}${DH.leagueSummaryHtml(ctx, summaryHtml)}<div class="stack">${tabBody()}</div>${ctx.tab === "today" ? source : ""}`;
     // A slider moved: recompute, refresh the summary and readouts, leave the sliders alone.
     function redrawAfterTuning() {
       analyze();

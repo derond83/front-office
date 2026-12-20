@@ -116,7 +116,7 @@
         <a class="settings-link" href="#/${esc(ctx.id)}/settings"${ctx.tab === "settings" ? ' aria-current="page"' : ""}>${DH.icon("gear")}<span>Settings</span></a>
       </div>
     </header>
-    ${!ctx.teamGuessed && !DH.store.get("tipSettings", false) ? `<div class="banner tip" role="note"><span><strong>Tip:</strong> <a href="#/${esc(ctx.id)}/settings">Settings</a> (the gear under your team name) is where you lock players you'd never drop and tune how picky Moves and Trades are${ctx.entry.sport === "nfl" ? ", or switch between KeepTradeCut and Dynasty Daddy values" : ""}. New here? <a href="#/how">How it works</a>.</span><button type="button" class="more" data-tip-dismiss>Got it</button></div>` : ""}
+    ${ctx.tab !== "today" && !ctx.teamGuessed && !DH.store.get("tipSettings", false) ? `<div class="banner tip" role="note"><span><strong>Tip:</strong> <a href="#/${esc(ctx.id)}/settings">Settings</a> (the gear under your team name) is where you lock players you'd never drop and tune how picky Waivers and Trades are${ctx.entry.sport === "nfl" ? ", or switch between KeepTradeCut and Dynasty Daddy values" : ""}. New here? <a href="#/how">How it works</a>.</span><button type="button" class="more" data-tip-dismiss>Got it</button></div>` : ""}
     ${ctx.teamGuessed ? `<div class="banner"><span><strong>Pick your team.</strong> Suggestions are showing for ${esc(team)}. Choose yours in <a href="#/${esc(ctx.id)}/settings">Settings</a>, or add your Sleeper username on the <a href="#/leagues">Leagues</a> page so every league opens on your team.</span></div>` : ""}`;
   };
 
@@ -133,7 +133,7 @@
     const rows = players.filter((p) => locked.has(String(p.id)));
     return rows.length
       ? `<ul class="lrows">${rows.map((p) => `<li class="lrow"><span class="lrow-text"><span class="lname">${esc(p.name)}</span><span class="muted small">${chips(p.groups)} ${esc(p.team || "")}</span></span><span class="lrow-actions">${DH.lockBtn(locked, p)}</span></li>`).join("")}</ul>`
-      : '<p class="muted">No locked players. Use the Lock button on a player in the Players tab, a recommended move or a trade to keep him off the drop and trade lists.</p>';
+      : '<p class="muted">No locked players. Use the Lock button on a player in Roster, a recommended move or a trade to keep him off the drop and trade lists.</p>';
   };
 
   /** The Settings tab shell; sections: [{ title, note, body }]. */
@@ -142,12 +142,21 @@
 
   // ---------- Rookie draft ----------
 
+  // Same navigation and route names for football and basketball.
+  DH.leagueTabs = [
+    { id: "today", label: "Today" }, { id: "matchup", label: "Lineup" }, { id: "draft", label: "Draft" },
+    { id: "moves", label: "Waivers" }, { id: "trades", label: "Trades" }, { id: "team", label: "Roster" },
+    { id: "league", label: "League" }, { id: "settings", label: "Settings", icon: "gear" },
+  ];
+  DH.leagueSummaryHtml = (ctx, render) => ["team", "league", "settings"].includes(ctx.tab)
+    ? `<div data-r="summary">${render()}</div>` : "";
+
   /**
    * Tabs to show. Draft and Matchup take turns: Draft while a rookies-only draft is pending,
    * Matchup during the season otherwise.
    */
   DH.visibleTabs = (tabs, rookieDraft, league) => tabs.filter((t) =>
-    t.id === "draft" ? !!rookieDraft : t.id === "matchup" ? !rookieDraft && league.status === "in_season" : true);
+    t.id === "draft" ? !!rookieDraft : t.id === "matchup" ? !rookieDraft && ["in_season", "post_season"].includes(league.status) : true);
 
   /** If the page asks for a tab that isn't shown (e.g. Draft with no draft pending), go to the first one. */
   DH.settleTab = function (ctx, tabs) {
@@ -425,8 +434,9 @@
       ? card("Rookie draft", "<p>Your rookie draft is active or pending. Use the draft board to compare available picks.</p>", "draft", "Open draft board")
       : inSeason ? card(lineupTitle, lineup, "matchup", "Open full matchup")
       : card(lineupTitle, "<p>No active weekly matchup. Focus on roster moves and trades.</p>");
-    return `<section class="section next-actions" aria-label="What to do next">
-      <div class="section-head"><h2>What to do next</h2></div>
+    return `<section class="section next-actions" aria-labelledby="next-actions-title">
+      <div class="section-head"><h2 id="next-actions-title">What to do next</h2>
+        <p>Review the advice here. Make your moves in Sleeper.</p></div>
       ${ctx.source === "live" ? "" : '<p class="small muted">Using a saved roster snapshot. Confirm player availability in Sleeper.</p>'}
       <div class="action-grid">${first}${card("Add / drop", moveBody, "moves", "See waiver moves")}${card("Trades", tradeBody, "trades", "See trade ideas")}</div></section>`;
   };

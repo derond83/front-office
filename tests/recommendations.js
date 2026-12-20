@@ -69,6 +69,54 @@ assert.equal(injured.today.startNow.length, 0, "do not recommend a confirmed out
   assert.deepEqual(result.uncertain.map(x => x.pid), ["b","c","d"]);
 }
 
+// A missed visit doesn't invalidate a prior Sleeper lock. An explicit game ID is
+// independent of what the latest score says and never transfers to a new occupant.
+{
+  const older = { gid: "mon", date: "2026-12-14", state: "done", pts: 47 };
+  const newer = { gid: "wed", date: "2026-12-16", state: "done", pts: 12 };
+  const run = (pid, points, mark) => LockIn.lockEvidence([pid], [points], () => [older, newer], { 0: mark });
+  const recorded = { pid: "starter", gid: "mon", date: older.date, pts: 47 };
+  const result = run("starter", 12, recorded);
+  assert.equal(result.locks[0].pts, 47);
+  assert.equal(result.conflicts[0].posted, 12);
+  assert.equal(result.inferred[0], undefined);
+  assert.equal(run("starter", 47, recorded).conflicts.length, 0);
+  assert.equal(run("new-player", 12, recorded).locks[0], undefined);
+  assert.equal(run("starter", 12, { ...recorded, gid: "missing" }).locks[0], undefined);
+  assert.equal(LockIn.creditedGame([older, newer], 47), null, "Monday can be recorded but not newly locked after Wednesday");
+}
+
+// Exact, one-slot opportunity cost: a bench player's past 100 can never count,
+// but his remaining 70-point game makes an ordinary starter score worth holding.
+{
+  const historical = (pts, gid = "mon") => ({ gid, date: "2026-12-14", state: "done", pts, lineupEligible: true });
+  const projected = (pts, date = "2026-12-20") => ({ gid: date, date, state: "upcoming", proj: pts });
+  const starter = { slot: 0, hist: Array(10).fill(25), games: [historical(42)] };
+  const bench = n => ({ slot: null, hist: Array(10).fill(n), games: [historical(100), projected(n)] });
+  const input = { slots: ["G"], fits: () => true, today: "2026-12-19", rosterTargets: true, goal: "win",
+    cushion: 8, cfg: { runs: 10000 }, oppTotals: Array(20).fill(39) };
+  const high = LockIn.plan({ ...input, players: { starter, bench: bench(70) } });
+  assert.equal(high.decisions[0].rec, "hold", "preserve the only slot for a better future bench game");
+  assert.equal(high.decisions[0].benchAlternative.pid, "bench");
+  assert.ok(Math.abs(high.decisions[0].lockAt - 66.5) < 1, "hold target matches the expected 70 × 95% alternative");
+  assert.equal(high.info.bench.candidate, null);
+  assert.equal(high.nextTargets.bench.game.date, "2026-12-20", "targets aren't limited to today");
+  const low = LockIn.plan({ ...input, players: { starter, bench: bench(25) } });
+  assert.equal(low.decisions[0].rec, "lock", "do not count the old 100-point bench game");
+  const spare = LockIn.plan({ ...input, slots: ["G", "UTIL"], players: { starter, bench: bench(70) } });
+  assert.equal(spare.decisions[0].rec, "lock", "don't block a lock when both scores can fit");
+  const flexible = { ...starter, slot: 2, games: [historical(90)] };
+  const positions = { flexible: ["G", "F", "UTIL"], specialist: ["G", "UTIL"], center: ["UTIL"] };
+  const alternate = LockIn.plan({ ...input, goal: "points", slots: ["G", "F", "UTIL"],
+    fits: (id, slot) => positions[id].includes(slot), players: { flexible, specialist: bench(75), center: bench(65) } });
+  assert.equal(alternate.decisions[0].rec, "lock");
+  assert.equal(alternate.decisions[0].lockSlot, 1, "lock into F to save the G and UTIL slots for both specialists");
+  const recorded = LockIn.plan({ ...input, locks: { 0: { pid: "starter", pts: 42 } }, players: { starter, bench: bench(70) } });
+  assert.equal(recorded.projected.total, 42);
+  assert.equal(recorded.decisions.length, 0);
+  assert.equal(recorded.nextTargets.bench, undefined, "a recorded lock consumes the slot");
+}
+
 // A flexible leader must not crowd a specialist out of the simulated lineup.
 {
   const end = "2026-12-20";

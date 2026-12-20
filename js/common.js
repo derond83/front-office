@@ -311,14 +311,26 @@
       mine: { active: candidates(mineRoster, myM), starters: (myM && myM.starters) || mineRoster.starters },
       theirs: oppRoster ? { active: candidates(oppRoster, oppM), starters: (oppM && oppM.starters) || oppRoster.starters } : null,
     });
+    const log = () => {
+      if (!nfl || !DH.privateDecisionPanel || ctx.teamGuessed) return "";
+      const baseline = Lineup.matchup({ slots, fits: sp.fits, spread: sp.spread, canMove,
+        pts: id => finalPoints.get(id) ?? raw(id), mine: { active: candidates(mineRoster, myM), starters: myM.starters } });
+      const expiresAt = Math.min(...[...feed.schedule.values()].filter(g => !g.started && g.start > Date.now() + 60_000).map(g => g.start - 60_000));
+      return DH.privateDecisionPanel(ctx, { sport: "nfl", season: Number(proj.season), week, slots,
+        checkedAt: Math.min(feed.at, entry.at), expiresAt, set: res.me.current, app: res.me.best, baseline: baseline.me.best,
+        projectionAt: proj.updated, fixed: res.me.current.flatMap((id, i) => id && !canMove(id) ? [i] : []),
+        candidates: candidates(mineRoster, myM).filter(canMove).map(id => ({ id, raw: raw(id), adjusted: pts(id),
+          injury: injury(id), fits: slots.flatMap((slot, i) => sp.fits(id, slot) ? [i] : []) })),
+        projectedGain: res.me.bestTotal - res.me.currentTotal });
+    };
     if (sp.compact) {
       const gain = res.me.bestTotal - res.me.currentTotal;
       const changed = res.changes;
-      if (!changed.length || gain <= 0.05) return '<p>No projected scoring upgrade among the slots you can still change.</p>';
-      if (changed.length > 3) return `<p><strong>+${gain.toFixed(1)} projected points</strong> across ${changed.length} linked slot changes. Open the full lineup before making any swap.</p>`;
+      if (!changed.length || gain <= 0.05) return '<p>No projected scoring upgrade among the slots you can still change.</p>' + log();
+      if (changed.length > 3) return `<p><strong>+${gain.toFixed(1)} projected points</strong> across ${changed.length} linked slot changes. Open the full lineup before making any swap.</p>` + log();
       const show = changed.map((d) => `<li><strong>${esc(d.start ? pname(d.start) : "Leave open")}</strong> at ${esc(slotLabel(d.slot))}${d.sit ? ` (currently ${esc(pname(d.sit))})` : ""}</li>`).join("");
       return `<ol class="action-list">${show}</ol>
-        <p class="small muted"><strong>+${gain.toFixed(1)} projected points</strong> for the full plan. Apply these slot changes together and confirm kickoff locks in Sleeper.</p>`;
+        <p class="small muted"><strong>+${gain.toFixed(1)} projected points</strong> for the full plan. Apply these slot changes together and confirm kickoff locks in Sleeper.</p>` + log();
     }
     const f1 = (v) => v.toFixed(1);
     const oppName = oppRoster ? DH.teamName(data, oppRoster.roster_id) : null;
@@ -394,7 +406,7 @@
     }).filter(Boolean);
     if (tossups.length) notes.push(`${tossups.slice(0, 3).join("; ")}.`);
 
-    return `${lineups}
+    return `${lineups}${log()}
       <section class="section"><div class="section-head"><h2>Lineup changes</h2><p>Compared with the lineup you have set in Sleeper for week ${week}.</p></div>${changes}</section>
       ${notes.length ? `<section class="section"><div class="section-head"><h2>Before ${sp.sport === "nfl" ? "kickoff" : "games lock"}</h2></div><ul class="notes">${notes.map((n) => `<li>${n}</li>`).join("")}</ul></section>` : ""}
       <p class="small muted">Projections: Sleeper, week ${week}, refreshed ${esc(new Date(proj.updated).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))} (twice a day). Win chance compares the two lineups shown.</p>`;

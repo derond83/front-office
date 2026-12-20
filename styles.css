@@ -513,3 +513,8 @@ details.fold[open] > summary { margin-bottom: 4px; }
 .action-list { margin: 0; padding-inline-start: 20px; }
 .action-locks { width: 100%; margin: 0; }
 .action-locks .todo { flex-wrap: wrap; }
+
+.private-decision-log { margin-block: .65rem; }
+.private-decision-log summary { cursor: pointer; }
+.private-decision-log button { margin-inline-end: .7rem; min-height: 2.75rem; }
+.private-decision-log [role="status"] { margin-block: .25rem; }

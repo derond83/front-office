@@ -33,6 +33,11 @@ function checkTrades(res, rosters, myId, tol, eligible) {
     assert(t.get.every((id) => theirs.has(String(id)) && eligible(id)), "gets only the partner's eligible players");
     assert(t.fairness >= (1 - tol) * 0.95 && t.fairness <= 1 / ((1 - tol) * 0.95), `fair within tolerance (got ${t.fairness.toFixed(3)})`);
     assert(t.fills.length > 0 && t.theirGain > 0, "fills a need for them");
+    assert(t.balance && t.balance.allowed, "recommendations pass the horizon guardrails");
+    if(t.myMarketDelta < -1e-8){
+      assert(t.balance.nowShare >= 0.025 && t.myStarterGain>0, "raw market loss needs both starter measures improved");
+      assert(-t.balance.marketShare <= t.balance.lossCap, "raw market loss bounded including cuts");
+    }
     assert(t.myGain > 0 || t.myValue > 0, "gives you something concrete");
     for (const c of t.shape || []) {
       assert(!(c.after < c.before && c.after < c.target), `doesn't thin ${c.group} below target (${c.before} → ${c.after}, aim ${c.target})`);
@@ -293,6 +298,7 @@ for (const home of window.HOME_LEAGUES) {
   });
 }
 
+test("dynasty trade balance guardrails", () => require("./trade-balance.js"));
 test("hypothetical trade analyzer", () => require("./trade-analyzer.js"));
 test("recommendation correctness regressions", () => require("./recommendations.js"));
 test("private decision logging and replay", () => require("./decision-log.js"));

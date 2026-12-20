@@ -77,7 +77,7 @@ async function run() {
   for (const l of env.HOME_LEAGUES) {
     load(`data/leagues/${l.id}.js`);
     const snap = env.LEAGUE_SNAPSHOTS[l.id], sport = l.sport;
-    const el = { innerHTML: "" };
+    const el = { innerHTML: "", querySelector: () => null };
     const data = { ...snap, players: sport === "nfl" ? env.SLEEPER_PLAYERS_NFL : env.SLEEPER_PLAYERS_NBA,
       league: { ...snap.league, status: "in_season" } };
     const original = String(data.rosters[0].players[0]);
@@ -110,6 +110,8 @@ async function run() {
     assert.doesNotMatch(el.innerHTML, /data-protect-player|data-lock=/);
     env.DH.sports[sport].render({ ...o, tab: "trades" }, el);
     assert.match(el.innerHTML, /Manage protected players/);
+    assert.match(el.innerHTML, /data-trade-analyzer/);
+    assert.match(el.innerHTML, /data-analyze-trade/);
     assert.doesNotMatch(el.innerHTML, /data-protect-player|data-lock=/);
     {
       assert.match(el.innerHTML, /You give[\s\S]*You get[\s\S]*Why it helps you[\s\S]*See the numbers/);

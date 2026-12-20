@@ -188,7 +188,7 @@
       };
       const cards = DH.tradeCards(result.trades, result.info, fmt, teams);
       const tol = Math.round(Number(opts().tradeTolerance) * 100);
-      return `<section class="section">
+      return `${DH.tradeAnalyzerHtml()}<section class="section">
         <div class="section-head"><h2>Trade ideas</h2>
           <p>Offense only. Ideas are within ${tol}% of adjusted dynasty value. Check the deadline before offering in Sleeper.</p></div>
         ${DH.protectedLink(ctx)}
@@ -394,6 +394,7 @@
     }
     const redrawPlayers = () => { const r = el.querySelector('[data-r="players"]'); if (r) r.innerHTML = playersTable(); };
     draw();
+    DH.bindTradeAnalyzer(el, ctx, result, result.source.label + " · " + result.format.label + " · " + (result.source.updated || "date unavailable"));
 
     // ---------- Events (assigned, not added, so redraws don't stack handlers) ----------
     el.onchange = (e) => {

@@ -250,7 +250,7 @@
       };
       const cards = DH.tradeCards(result.trades, result.info, fmt, result.positions[0].teams);
       const tol = Math.round(Number(opts().tradeTolerance) * 100);
-      return `<section class="section">
+      return `${DH.tradeAnalyzerHtml()}<section class="section">
         <div class="section-head"><h2>Trade ideas</h2>
           <p>Ideas to review, not offers sent to Sleeper. The model screens for deals within ${tol}% of adjusted dynasty value. Check your league’s trade deadline before offering. <a href="#/${esc(ctx.id)}/settings">Adjust in Settings</a>.</p></div>
         ${DH.protectedLink(ctx)}
@@ -306,6 +306,7 @@
     DH.settleTab(ctx, tabs);
     const { head, source } = headerParts();
     el.innerHTML = `${head}${ctx.tab === "today" ? "" : source}${DH.subtabs(ctx, tabs)}${DH.leagueSummaryHtml(ctx, summaryHtml)}<div class="stack">${tabBody()}</div>${ctx.tab === "today" ? source : ""}`;
+    DH.bindTradeAnalyzer(el, ctx, result, TRADE_MODE_NOTE[result.tradeMode] + " · Rankings " + (rankings.updated || "date unavailable") + (keeper ? " · Keeper " + (keeper.updated || "date unavailable") : ""));
     // A slider moved: recompute, refresh the summary and readouts, leave the sliders alone.
     function redrawAfterTuning() {
       analyze();

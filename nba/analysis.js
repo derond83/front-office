@@ -415,6 +415,20 @@
       t.theirRanks = Object.fromEntries(t.fills.map((g) => [g, leagueRank(g, team.profile[g].strength)]));
     }
 
+    const tradeAnalyzer = cfg.trades === false ? null : (() => {
+      const team = t => ({id:t.roster.roster_id, all:t.all, active:t.active, limit:maxActive});
+      const available = id => !UNAVAILABLE.has(info[id].injury);
+      const nowValue = id => !available(id) ? 0 : Number.isFinite(info[id].fpg) ? Math.max(0,info[id].fpg) : null;
+      const now = Object.fromEntries(Object.keys(info).map(id => [id,{...info[id],value:nowValue(id) ?? 0}]));
+      return { me:team(me), partners:teams.filter(t => t !== me).map(team),
+        protected:id => locked.has(id), options:{tolerance:Number(cfg.tradeTolerance)}, metrics:[
+          {key:"market", label:"Dynasty value", unit:"value", market:true, applies:()=>true,
+            value:id => info[id].tradeValue > 0 ? info[id].tradeValue : null, lineup:ids => marketLineup(ids,market,slots)},
+          {key:"now", label:"Available-player production", unit:"FP/G", applies:()=>true, value:nowValue,
+            lineup:ids => marketLineup(ids,now,slots)}
+        ]};
+    })();
+
     // League view: each team's total trade value and best-lineup value.
     const standings = teams.map((t, i) => ({
       rosterId: t.roster.roster_id, lineup: lineupTotals[i], players: t.all.length,
@@ -422,7 +436,7 @@
     })).sort((a, b) => b.value - a.value);
 
     return {
-      cfg, trades, tradeMode: mode, standings,
+      cfg, trades, tradeAnalyzer, tradeMode: mode, standings,
       slots, starters, maxActive, scoring, rookieDraft,
       me: {
         rosterId: me.roster.roster_id,

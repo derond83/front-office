@@ -178,7 +178,55 @@
     return out;
   }
 
-  const api = { suggest, DEFAULTS };
+  // Analyze any user-built player package without suggestion filters or auto-drops.
+  // Incoming players are counted as active until the user specifies otherwise in Sleeper.
+  // All scoring functions are supplied by the sport; never mix market units and IDP/PPG.
+  function evaluate(o, partnerId, giveIds, getIds, other = {}) {
+    const partner = o.partners.find(p => String(p.id) === String(partnerId));
+    const give = [...new Set(giveIds.map(String))], get = [...new Set(getIds.map(String))];
+    if (!partner || (!give.length && !other.give) || (!get.length && !other.get) ||
+      give.some(id => !o.me.all.includes(id)) || get.some(id => !partner.all.includes(id)) ||
+      give.some(id => get.includes(id))) return null;
+    const change = (team, out, incoming) => {
+      const before = team.active, after = before.filter(id => !out.includes(id)).concat(incoming);
+      return { before, after, open: Math.max(0, after.length - team.limit) };
+    };
+    const mine = change(o.me, give, get), theirs = change(partner, get, give);
+    const sum = (ids, metric) => {
+      const vals = ids.filter(metric.applies).map(metric.value);
+      return { total: vals.reduce((s,v) => s + (Number.isFinite(v) ? v : 0), 0),
+        unknown: vals.filter(v => !Number.isFinite(v)).length };
+    };
+    const rows = o.metrics.map(m => {
+      const a = sum(give,m), b = sum(get,m);
+      const line = (side) => {
+        if (!m.lineup) return null;
+        const before = m.lineup(side.before), after = m.lineup(side.after);
+        const number = p => typeof p === "number" ? p : p.total;
+        const a = Object.keys(before.assign || {}), b = Object.keys(after.assign || {});
+        return {before:number(before), after:number(after), delta:number(after) - number(before),
+          enter:b.filter(id=>!a.includes(id)), exit:a.filter(id=>!b.includes(id))};
+      };
+      return { key:m.key,label:m.label,unit:m.unit,market:!!m.market, give:a, get:b,
+        mine:line(mine), theirs:line(theirs), coverage: {
+          mine:sum(mine.after,m).unknown, theirs:sum(theirs.after,m).unknown,
+          mineBefore:sum(mine.before,m).unknown,theirsBefore:sum(theirs.before,m).unknown
+        }};
+    });
+    const market = o.metrics.find(m => m.market);
+    let fairness = null;
+    if (market && !other.give && !other.get && give.concat(get).every(id => market.applies(id) && Number.isFinite(market.value(id)) && market.value(id) > 0)) {
+      const cfg = {...DEFAULTS,...o.options};
+      const top = Math.max(1, ...o.me.all.concat(...o.partners.map(p => p.all)).filter(market.applies).map(id => market.value(id) || 0));
+      const eff = ids => ids.reduce((sum,id) => sum + top * Math.pow(market.value(id)/top,cfg.premium),0);
+      const a = eff(give), b = eff(get), gap = Math.abs(a-b)/Math.max(a,b);
+      fairness = { gap, within: gap <= cfg.tolerance, favors: b > a ? "you" : a > b ? "them" : "neither" };
+    }
+    return {give,get,mine,theirs,rows,fairness,unpriced:!!(other.give || other.get),protected:give.filter(o.protected),
+      reserve:give.filter(id => !o.me.active.includes(id)).concat(get.filter(id => !partner.active.includes(id)))};
+  }
+
+  const api = { suggest, evaluate, DEFAULTS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TradeEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

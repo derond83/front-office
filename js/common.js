@@ -560,8 +560,151 @@
       <span>Trade with <strong>${esc(fmt.partner(t.partner))}</strong></span></header>
       ${movePackage(moveSide("You give", "drop", side(t.give)), moveSide("You get", "add", side(t.get)))}
       ${DH.tradeBrief(t, info, { teams, marketSource: fmt.marketSource, playerDetails: fmt.playerDetails })}
+      <button type="button" class="more" data-analyze-trade="${i}">Analyze this trade</button>
     </article>`;
   }).join("");
+
+  // Shared hypothetical trade builder. No transaction API, no writes or saved offers.
+  const tradeDrafts = new Map();
+  DH.tradeAnalyzerHtml = () => '<section class="section trade-analyzer" data-trade-analyzer aria-label="Trade analyzer"></section>';
+
+  DH.bindTradeAnalyzer = (el, ctx, result, source) => {
+    if (ctx.tab !== "trades") return;
+    const panel = el.querySelector("[data-trade-analyzer]");
+    const model = result.tradeAnalyzer;
+    if (!panel || !model) return;
+    const info = result.info, key = ctx.id + ":" + model.me.id;
+    const saved = tradeDrafts.get(key) || {partner:"",give:[],get:[]};
+    const state = {partner:String(saved.partner),give:saved.give.slice(),get:saved.get.slice(),otherGive:saved.otherGive || "",otherGet:saved.otherGet || ""};
+    const partner = () => model.partners.find(p => String(p.id) === state.partner);
+    if (!partner()) { state.partner = ""; state.get = []; state.otherGet = ""; }
+    const candidates = side => side === "give" ? model.me : partner();
+    const sync = () => {
+      for (const side of ["give","get"]) state[side] = state[side].filter(id => candidates(side)?.all.includes(id));
+      tradeDrafts.set(key,state);
+    };
+    sync();
+    const money = (v,unit) => unit === "FP/G" ? v.toFixed(1) + " FP/G" : DH.fmt.int(v);
+    const signed = (v,unit) => (v >= 0 ? "+" : "−") + money(Math.abs(v),unit);
+    const status = (id,team) => [info[id]?.groups?.join("/") || "Other",info[id]?.injury,
+      !team.active.includes(id) ? "IR/taxi" : "",team === model.me && model.protected(id) ? "Protected" : ""].filter(Boolean).join(" · ");
+    panel.innerHTML = `<div class="section-head"><h2>Trade analyzer</h2><p>Build your own offer. See how each team changes without sending anything to Sleeper.</p></div>
+      <article class="trade trade-builder">
+        <label class="analyzer-team">Trade with
+          <select data-analyzer-team><option value="">Choose a team</option>${model.partners.slice().sort((a,b)=>DH.teamName(ctx.data,a.id).localeCompare(DH.teamName(ctx.data,b.id))).map(p =>
+            `<option value="${esc(p.id)}"${String(p.id) === state.partner ? " selected" : ""}>${esc(DH.teamName(ctx.data,p.id))}</option>`).join("")}</select></label>
+        <div class="analyzer-sides"><div data-analyzer-side="give"></div><div data-analyzer-side="get"></div></div>
+        <button class="more" type="button" data-analyzer-clear>Clear trade</button>
+        <div data-analyzer-result aria-live="polite"></div>
+        <p class="muted small analyzer-note">Draft picks and FAAB can be noted manually, but aren’t valued or ownership-checked. Trade deadlines aren’t verified here.</p>
+      </article>`;
+    const sideNode = side => panel.querySelector(`[data-analyzer-side="${side}"]`);
+    function selected(side) {
+      const node = sideNode(side).querySelector("[data-analyzer-selected]");
+      if (!node) return;
+      const ids = state[side];
+      node.innerHTML = ids.length ? ids.map(id => `<button type="button" class="analyzer-chip" data-analyzer-remove="${esc(id)}" data-side="${side}" aria-label="Remove ${esc(info[id].name)}">${esc(info[id].name)} <span aria-hidden="true">×</span></button>`).join("") : '<span class="muted small">None selected</span>';
+      sideNode(side).querySelector("[data-analyzer-count]").textContent = ids.length;
+    }
+    function drawSide(side) {
+      const team = candidates(side), label = side === "give" ? "You give" : "You get", node = sideNode(side);
+      if (!team) { node.innerHTML = `<h3>${label}</h3><p class="muted small">Choose the other team first.</p>`; return; }
+      const players = team.all.filter(id => info[id]).sort((a,b)=>info[a].name.localeCompare(info[b].name));
+      node.innerHTML = `<h3 class="${side === "give" ? "loss" : "gain"}">${label} <span data-analyzer-count></span></h3>
+        <div class="analyzer-selected" data-analyzer-selected></div>
+        <input type="search" data-analyzer-search="${side}" aria-label="Find a player to ${side}" placeholder="Search players">
+        <div class="analyzer-players" role="group" aria-label="${label} players">${players.map(id => `<label class="analyzer-player" data-analyzer-row data-search-text="${esc((info[id].name+" "+status(id,team)).toLowerCase())}">
+          <input type="checkbox" data-analyzer-player="${esc(id)}" data-side="${side}" ${state[side].includes(id) ? "checked" : ""}>
+          <span><strong>${esc(info[id].name)}</strong><small>${esc(status(id,team))}</small></span></label>`).join("")}</div>
+        <p class="muted small" data-analyzer-no-results hidden>No matching players.</p>
+        <details class="analyzer-other small"${(side==="give"?state.otherGive:state.otherGet) ? " open" : ""}><summary>Other assets (optional)</summary><input type="text" maxlength="180" aria-label="Other assets to ${side}" data-analyzer-other="${side}" value="${esc(side==="give"?state.otherGive:state.otherGet)}" placeholder="e.g. 2027 first-round pick"></details>`;
+      selected(side);
+    }
+    const results = panel.querySelector("[data-analyzer-result]");
+    const direction = d => d > 1e-8 ? "Stronger" : d < -1e-8 ? "Weaker" : "Unchanged";
+    const trend = d => d > 1e-8 ? "gain" : d < -1e-8 ? "loss" : "";
+    function drawResult() {
+      const out = root.TradeEngine.evaluate(model,state.partner,state.give,state.get,{give:state.otherGive.trim(),get:state.otherGet.trim()});
+      if (!out) { results.innerHTML = '<p class="muted analyzer-empty">Select players or enter other assets on each side to compare the deal.</p>'; return; }
+      const team = DH.teamName(ctx.data,state.partner), both = out.give.concat(out.get);
+      const market = out.rows.find(r => r.market);
+      const missing = out.unpriced || market.give.unknown || market.get.unknown || both.some(id=>!model.metrics.find(m=>m.market).applies(id));
+      const delta = market.get.total-market.give.total;
+      const marketText = missing ? "Not fully valued" : Math.abs(delta) < 1e-8 ? "Even value" : delta > 0 ? "You gain dynasty value" : "You give up dynasty value";
+      const fair = out.fairness ? (out.fairness.within ? "Within your fairness setting" : `Adjusted offer favors ${out.fairness.favors}`) : "Fairness not estimated for all assets";
+      const warnings = [
+        ...(out.mine.open ? [`You need ${out.mine.open} more active roster spot${out.mine.open === 1 ? "" : "s"}.`] : []),
+        ...(out.theirs.open ? [`${team} needs ${out.theirs.open} more active roster spot${out.theirs.open === 1 ? "" : "s"}.`] : []),
+        ...(out.mine.open || out.theirs.open ? ["No drops included; lineup estimates are before any cuts."] : []),
+        ...(out.unpriced ? ["Other assets are not priced or ownership-verified; only the player portion is evaluated."] : []),
+        ...(out.reserve.length ? ["Incoming IR/taxi players count as active here; check reserve eligibility."] : []),
+        ...(out.protected.length ? [`You selected protected player${out.protected.length === 1 ? "" : "s"}: ${out.protected.map(id=>info[id].name).join(", ")}.`] : []),
+        ...(both.some(id=>!model.metrics.some(m=>m.applies(id))) ? ["At least one player has no supported valuation."] : []),
+      ];
+      const rows = out.rows.filter(r=>r.mine && (r.key !== "idp" || ctx.data.league.roster_positions.some(s=>["DL","LB","DB","IDP_FLEX"].includes(s))));
+      const starterChanges = rows.filter(r=>r.key !== "market").flatMap(r=>["mine","theirs"].map(side=>{
+        const v=r[side];
+        const who=side==="mine" ? "You" : team;
+        const names=ids=>ids.map(id=>esc(info[id]?.name || id)).join(", ");
+        return v.enter.length || v.exit.length ? `<p><strong>${esc(who)} · ${r.key==="idp"?"IDP":"available lineup"}:</strong> ${v.enter.length?"In: "+names(v.enter):""}${v.enter.length&&v.exit.length?"; ":""}${v.exit.length?"out: "+names(v.exit):""}.</p>` : "";
+      })).join("");
+      const lineText = (r,which) => {
+        const v=r[which], partial=which==="mine" ? r.coverage.mine || r.coverage.mineBefore : r.coverage.theirs || r.coverage.theirsBefore;
+        return `<span class="${trend(v.delta)}">${direction(v.delta)}</span>${partial ? '<small class="muted">Partial estimate</small>' : ""}`;
+      };
+      results.innerHTML = `<div class="analyzer-readout"><h3>Trade impact</h3>
+        <p><strong>${marketText}</strong> · ${esc(fair)}.</p>
+        <div class="analyzer-impact"><div></div><strong>You</strong><strong>${esc(team)}</strong>
+        ${rows.map(r=>`<span>${esc(r.label)} lineup</span><div>${lineText(r,"mine")}</div><div>${lineText(r,"theirs")}</div>`).join("")}</div>
+        ${starterChanges}
+        ${warnings.length ? '<div class="analyzer-warning">'+warnings.map(w=>`<p>${esc(w)}</p>`).join("")+'</div>' : ""}
+        <p class="muted small">Best eligible lineups, counting players once. Current-production estimates aren't matchup projections or guaranteed wins.</p>
+        ${moveNumbers(source + " · Dynasty and current values are different scales. Adjusted fairness uses the same player premium as trade ideas; it does not account for unselected cuts.",[
+          ["Dynasty package (give → get)",money(market.give.total,market.unit)+" → "+money(market.get.total,market.unit)+(missing?" (valued assets only)":"")],
+          ...(out.fairness ? [["Adjusted package gap",Math.round(out.fairness.gap*100)+"%"]] : []),
+          ...rows.flatMap(r=> [["Your "+r.label.toLowerCase()+" lineup",money(r.mine.before,r.unit)+" → "+money(r.mine.after,r.unit)+" ("+signed(r.mine.delta,r.unit)+")"],
+            [team+" · "+r.label.toLowerCase()+" lineup",money(r.theirs.before,r.unit)+" → "+money(r.theirs.after,r.unit)+" ("+signed(r.theirs.delta,r.unit)+")"]])
+        ])}</div>`;
+    }
+    function refresh() { sync(); drawSide("give"); drawSide("get"); drawResult(); }
+    panel.onchange = e => {
+      const t = e.target;
+      if (t.matches("[data-analyzer-team]")) { state.partner=t.value; state.get=[]; state.otherGet=""; sync(); drawSide("get"); drawResult(); }
+      if (t.matches("[data-analyzer-player]")) {
+        const side=t.dataset.side,id=t.dataset.analyzerPlayer;
+        state[side]=t.checked ? [...new Set([...state[side],id])] : state[side].filter(x=>x!==id);
+        sync(); selected(side); drawResult();
+      }
+    };
+    panel.oninput = e => {
+      const t = e.target;
+      if(t.matches("[data-analyzer-other]")) { state[t.dataset.analyzerOther==="give"?"otherGive":"otherGet"]=t.value;sync();drawResult();return; }
+      if (!t.matches("[data-analyzer-search]")) return;
+      const node=sideNode(t.dataset.analyzerSearch), q=t.value.trim().toLowerCase();
+      let n=0;
+      for (const r of node.querySelectorAll("[data-analyzer-row]")) { r.hidden=!r.dataset.searchText.includes(q); if(!r.hidden)n++; }
+      node.querySelector("[data-analyzer-no-results]").hidden=!!n;
+    };
+    panel.onclick = e => {
+      const b=e.target.closest("button");
+      if (!b) return;
+      if (b.matches("[data-analyzer-clear]")) {state.give=[];state.get=[];state.otherGive="";state.otherGet="";refresh();}
+      if (b.matches("[data-analyzer-remove]")) {
+        const side=b.dataset.side,id=b.dataset.analyzerRemove;
+        state[side]=state[side].filter(x=>x!==id);sync();selected(side);
+        const box=Array.from(sideNode(side).querySelectorAll("[data-analyzer-player]")).find(x=>x.dataset.analyzerPlayer===id);
+        if(box) { box.checked=false; box.focus(); } drawResult();
+      }
+    };
+    for (const button of el.querySelectorAll("[data-analyze-trade]")) button.onclick=()=> {
+      const t=result.trades[Number(button.dataset.analyzeTrade)];
+      if(!t)return;
+      state.partner=String(t.partner);state.give=t.give.map(String);state.get=t.get.map(String);state.otherGive="";state.otherGet="";
+      panel.querySelector("[data-analyzer-team]").value=state.partner;refresh();
+      panel.scrollIntoView({block:"start"});panel.querySelector("[data-analyzer-team]").focus({preventScroll:true});
+    };
+    refresh();
+  };
 
   DH.waiverBrief = m => {
     const need = [...new Set((m.fixes?.length ? m.fixes : m.fills || []).map(tradeGroup))];

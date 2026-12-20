@@ -137,6 +137,31 @@
     return { assign, total };
   }
 
+  // Weighted assignment for repeated trade scoring. Ordered insertion with an
+  // augmenting path finds the max-value feasible set: if a player fits, the
+  // reshuffle preserves everyone already selected. Each player occupies one slot.
+  function marketLineup(ids, info, slots) {
+    const seated = Array(slots.length).fill(null);
+    const ordered = ids.slice().sort((a, b) => info[b].value - info[a].value);
+    function place(id, seen) {
+      for (let s = 0; s < slots.length; s++) {
+        if (seen.has(s) || !slotEligible(info[id], slots[s])) continue;
+        seen.add(s);
+        if (seated[s] == null || place(seated[s], seen)) {
+          seated[s] = id;
+          return true;
+        }
+      }
+      return false;
+    }
+    for (const id of ordered) {
+      if (info[id].value <= 0) break;
+      place(id, new Set());
+    }
+    const assign = Object.fromEntries(seated.flatMap((id, s) => id == null ? [] : [[id, s]]));
+    return { assign, total: Object.keys(assign).reduce((sum, id) => sum + info[id].value, 0) };
+  }
+
   function groupProfile(ids, info, starters) {
     const out = {};
     for (const g of GROUPS) {
@@ -352,16 +377,31 @@
       return fromRank != null && fromKeeper != null ? (fromRank + fromKeeper) / 2 : (fromRank ?? fromKeeper ?? 0);
     };
     for (const id of Object.keys(info)) info[id].tradeValue = tv(id);
-    // Same players, valued on the trade scale, so starter strength and value share one scale.
-    const market = new Proxy({}, { get: (_, id) => ({ ...info[id], value: info[id].tradeValue }) });
-    const profileM = (ids) => groupProfile(ids, market, starters);
-    const total = (ids) => { const pr = profileM(ids); return GROUPS.reduce((s, g) => s + pr[g].strength, 0); };
+    // Score actual legal starters. Independent group top-lists double-count multiposition
+    // players and omit UTIL. Reuse an exact assignment for every view of the same roster.
+    const market = Object.fromEntries(Object.keys(info).map(id => [id, { ...info[id], value: info[id].tradeValue }]));
+    const marketCache = new Map();
+    function marketProfile(ids) {
+      const key = ids.slice().sort().join(",");
+      if (marketCache.has(key)) return marketCache.get(key);
+      const lineup = marketLineup(ids, market, slots);
+      const groups = Object.fromEntries([...GROUPS, "UTIL"].map(g => [g, 0]));
+      for (const [id, index] of Object.entries(lineup.assign)) {
+        const group = POS_GROUP[slots[index]] || slots[index];
+        if (group in groups) groups[group] += market[id].value;
+      }
+      const backups = marketLineup(ids.filter(id => !(id in lineup.assign)), market, GROUPS).total;
+      const out = { total: lineup.total, groups, backups };
+      marketCache.set(key, out);
+      return out;
+    }
     const trades = Trades && cfg.trades !== false ? Trades.suggest({
       me: { id: me.roster.roster_id, active: me.active, limit: maxActive },
       partners: teams.filter((t) => t !== me).map((t) => ({ id: t.roster.roster_id, active: t.active, limit: maxActive })),
       value: (id) => info[id].tradeValue,
-      strength: total,
-      groupStrength: (ids) => { const pr = profileM(ids); return Object.fromEntries(GROUPS.map((g) => [g, pr[g].strength])); },
+      strength: (ids) => marketProfile(ids).total,
+      groupStrength: (ids) => marketProfile(ids).groups,
+      backupStrength: (ids) => marketProfile(ids).backups,
       needs: (ids) => needFor(groupProfile(ids, info, starters), leagueGroups, starters),
       groupsOf: (id) => info[id].groups,
       tradeable: (id) => info[id].tradeValue > 0 && !UNAVAILABLE.has(info[id].injury),
@@ -403,7 +443,7 @@
     };
   }
 
-  const api = { analyze, matchRankings, bestLineup, rankValue, tradeValue, fantasyPoints, norm, DEFAULTS, GROUPS, POS_GROUP };
+  const api = { analyze, matchRankings, bestLineup, marketLineup, rankValue, tradeValue, fantasyPoints, norm, DEFAULTS, GROUPS, POS_GROUP };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.WaiverAnalysis = api;
 })(typeof window !== "undefined" ? window : globalThis);

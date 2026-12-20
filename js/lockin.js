@@ -73,7 +73,7 @@
    *   fits(pid, slot),
    *   players: { pid: {
    *     hist: [points…]                    recent single games, most recent first (this week's included)
-   *     games: [{ date, opp, home, state: "done"|"live"|"upcoming", pts?, proj? }]   this week, in order
+   *     games: [{ date, opp, home, state: "done"|"live"|"upcoming", pts?, proj?, lineupEligible? }]   this week, in order
    *     injury,                            Sleeper designation or null
    *     slot: index | null                 where Sleeper has him right now (null = bench)
    *   } },
@@ -95,15 +95,17 @@
       const play = PLAYS[p.injury] ?? HEALTHY;
       const games = p.games || [];
       const upcoming = games.filter((g) => g.state === "upcoming");
-      // Later games are less likely to be hit by today's injury news.
-      const dists = upcoming.map((g, k) => gameDist(p.hist || [], g.proj ?? null, k === 0 ? play : Math.max(play, 0.85), cfg));
+      // A current injury tag is the only availability evidence here. Do not assume a
+      // recovery by the next game without source data giving a future availability estimate.
+      const dists = upcoming.map((g) => gameDist(p.hist || [], g.proj ?? null, play, cfg));
       // holdFrom[k]: what holding is worth standing before upcoming game k (null once none are left).
       const holdFrom = dists.map((_, k) => holdValue(dists.slice(k))).concat([null]);
       // A finished game can still be locked until his next game starts.
       const doneIdx = games.map((g, i) => (g.state === "done" ? i : -1)).filter((i) => i >= 0);
       const lastDone = doneIdx.length ? doneIdx[doneIdx.length - 1] : -1;
       const next = games[lastDone + 1];
-      const candidate = lastDone >= 0 && (!next || next.state === "upcoming") ? games[lastDone] : null;
+      const candidate = lastDone >= 0 && p.slot != null && games[lastDone].lineupEligible === true &&
+        !games[lastDone].dnp && Number.isFinite(games[lastDone].pts) && (!next || next.state === "upcoming") ? games[lastDone] : null;
       const todayGame = upcoming.find((g) => g.date === o.today) || null;
       info[pid] = { pid, play, games, upcoming, dists, hold: holdFrom[0], holdFrom, means: dists.map(expected), candidate,
         todayGame, slot: p.slot, hist: (p.hist || []).slice(0, cfg.nHist) };
@@ -170,7 +172,7 @@
           }
           // Evening: seat tonight's players in open slots, best first, positions before UTIL.
           const playing = [];
-          for (let p = 0; p < P; p++) if (!gone[p] && gameOn[p][d] >= 0) playing.push(p);
+          for (let p = 0; p < P; p++) if (!gone[p] && info[ids[p]].play > 0 && gameOn[p][d] >= 0) playing.push(p);
           playing.sort((a, b) => (b === tIx && d === 0) - (a === tIx && d === 0) || info[ids[b]].means[gameOn[b][d]] - info[ids[a]].means[gameOn[a][d]]);
           const used = new Array(S).fill(false);
           for (const p of playing) {
@@ -294,7 +296,7 @@
     const tonight = {};
     for (const id of pool) {
       const p = info[id];
-      if (!p.todayGame || lockingIds.has(id) || !openToday.some((i) => o.fits(id, o.slots[i]))) continue;
+      if (!p.todayGame || p.play <= 0 || lockingIds.has(id) || !openToday.some((i) => o.fits(id, o.slots[i]))) continue;
       const kk = p.upcoming.indexOf(p.todayGame), d = p.dists[kk];
       if (p.holdFrom[kk + 1] == null) { tonight[id] = { target: 0, last: true, option: expected(d), dist: d }; continue; }
       const target = targetFor(simulate({ forced, tonight: { pid: id, mode: "hold" } }), simulate({ forced, tonight: { pid: id, mode: "lock" } }), lockedPts + forcedPtsNow);
@@ -369,19 +371,32 @@
    * later game of his has started can only be locked. starters: pid per slot; points: Sleeper's
    * starters_points; gamesOf(pid): his games this week in order, as in plan(). -> { slot: { pid, pts, date } }
    */
+  // Sleeper credits a completed game only if the player was started for it.
+  // Zero alone is not evidence (the feed also reports it for an unscored slot).
+  function creditedGame(games, points) {
+    if (!Number.isFinite(points) || !points) return null;
+    const latest = games.findLastIndex(g => g.state === "done");
+    if (latest < 0 || games.slice(latest + 1).some(g => g.state !== "upcoming")) return null;
+    const g = games[latest];
+    return !g.dnp && Number.isFinite(g.pts) && Math.abs(g.pts - points) < 0.15 ? g : null;
+  }
+
   function detectLocks(starters, points, gamesOf) {
     const out = {};
     starters.forEach((id, i) => {
-      if (!id || !(points[i] > 0)) return;
+      if (!id || !Number.isFinite(points[i]) || !points[i]) return;
       const games = gamesOf(id) || [];
-      const k = games.findIndex((g, j) => g.state === "done" && !g.dnp && Math.abs(g.pts - points[i]) < 0.15
-        && games.slice(j + 1).some((x) => x.state !== "upcoming"));
-      if (k >= 0) out[i] = { pid: id, pts: games[k].pts, date: games[k].date, auto: true };
+      const matches = games.filter(g => g.state === "done" && !g.dnp && Number.isFinite(g.pts) && Math.abs(g.pts - points[i]) < 0.15);
+      // If a newer completed game earned the same points, the snapshot does not prove a lock.
+      if (matches.length !== 1) return;
+      const g = matches[0], later = games.slice(games.indexOf(g) + 1);
+      // During the next live game, matching running points alone is also ambiguous.
+      if (later.some(x => x.state === "done" || (x.state === "live" && Number.isFinite(x.pts) && Math.abs(x.pts - points[i]) >= 0.15))) out[i] = { pid: id, pts: g.pts, date: g.date, auto: true };
     });
     return out;
   }
 
-  const api = { plan, detectLocks, gameDist, holdValue, beatChance, expected, PLAYS, DEFAULTS };
+  const api = { plan, detectLocks, creditedGame, gameDist, holdValue, beatChance, expected, PLAYS, DEFAULTS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.LockIn = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -125,7 +125,7 @@
         const pg = projGames(id).find((x) => x.gid === g.gid || x.d === g.date);
         // Finished, under way (started, or box score already coming in), or still to come.
         const state = g.status === "complete" ? "done" : g.status === "pre_game" && !played ? "upcoming" : "live";
-        return { ...g, state, pts: state === "done" ? (played ? score(st) : 0) : null, dnp: state === "done" && !played, proj: pg ? score(pg.s) : null };
+        return { ...g, state, pts: state === "done" || (state === "live" && played) ? (played ? score(st) : 0) : null, dnp: state === "done" && !played, proj: pg ? score(pg.s) : null };
       });
     }
     const active = (r) => { const out = new Set([...(r.reserve || []), ...(r.taxi || [])].map(String)); return (r.players || []).map(String).filter((id) => !out.has(id)); };
@@ -138,6 +138,10 @@
         const thisWeek = games.filter((g) => g.state === "done" && !g.dnp).slice().reverse().map((g) => g.pts);
         const older = histOf(id).filter((h) => !games.some((g) => g.date === h.d)).map((h) => h.pts);
         const idx = starters.indexOf(id);
+        if (idx >= 0) {
+          const credited = window.LockIn.creditedGame(games, m?.starters_points?.[idx]);
+          if (credited) credited.lineupEligible = true;
+        }
         ps[id] = { hist: thisWeek.concat(older), games, injury: injury(id), slot: idx >= 0 && idx < slots.length ? idx : null };
       }
       // Locks Sleeper shows: a slot still counting one of its player's earlier games after a later game of
@@ -179,7 +183,7 @@
     const nLocked = Object.keys(locks).length;
     const board = `<section class="card section scoreboard">
       <div class="section-head"><h2>Week ${week}${oppName ? ` · vs ${esc(oppName)}` : ""}</h2>
-        <p>Lock-In scoring: each starting slot counts one game this week. You lock a starter's game after it ends, before his next one tips off; a slot left open counts its last game, even a zero. Locks are read from Sleeper once the player's next game starts; mark the ones you make before then. Projected finals assume both teams lock well from here.</p></div>
+        <p>Lock-In scoring: each starting slot counts one game this week. You lock a starter's game after it ends, before his next one tips off; a slot left open counts its last game, even a zero. Confirmed locks are inferred from Sleeper when the scores distinguish them; mark your locks here to avoid ambiguity. Projected finals assume both teams lock well from here.</p></div>
       <div class="sb-row">
         <div class="sb-side"><span class="eyebrow">You · projected</span><span class="big">${f1(P.projected.total)}</span>
           <span class="small muted">${nLocked} of ${slots.length} slots locked (${f1(P.lockedPts)})${myM && myM.points ? ` · Sleeper: ${f1(myM.points)}` : ""}</span></div>

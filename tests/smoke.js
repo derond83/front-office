@@ -168,7 +168,7 @@ for (const home of window.HOME_LEAGUES) {
 {
   const LockIn = load("js/lockin.js");
   const hist = (m) => [m + 8, m - 8, m, m + 4, m - 4, m + 12, m - 10, m, m + 3, m - 3];
-  const game = (date, state, extra) => ({ date, state, opp: "XXX", home: true, ...extra });
+  const game = (date, state, extra) => ({ date, state, opp: "XXX", home: true, lineupEligible: state === "done", ...extra });
   const solo = (x, left, extra = {}) => LockIn.plan({
     slots: ["UTIL"], fits: () => true, today: "2026-10-22", optimize: Lineup.optimize,
     players: { a: { hist: hist(30), slot: 0, ...extra, games: [game("2026-10-21", "done", { pts: x }),
@@ -212,7 +212,7 @@ for (const home of window.HOME_LEAGUES) {
 
 {
   const LockIn = load("js/lockin.js");
-  const g = (date, state, extra) => ({ date, state, opp: "XXX", home: true, ...extra });
+  const g = (date, state, extra) => ({ date, state, opp: "XXX", home: true, lineupEligible: state === "done", ...extra });
   const fits = (id, slot) => slot === "UTIL" || ({ a: ["G"], b: ["G"], c: ["C"] })[id].includes(slot);
   const plan = LockIn.plan({
     slots: ["G", "UTIL", "C"], fits, today: "2026-10-22", optimize: Lineup.optimize,
@@ -235,7 +235,7 @@ for (const home of window.HOME_LEAGUES) {
 {
   // A deep bench must not flatten every player's target to the same number.
   const LockIn = load("js/lockin.js");
-  const g = (date, state, extra) => ({ date, state, opp: "XXX", home: true, ...extra });
+  const g = (date, state, extra) => ({ date, state, opp: "XXX", home: true, lineupEligible: state === "done", ...extra });
   const h = (m, sp) => [m + sp, m - sp, m, m + sp / 2, m - sp / 2, m + sp, m - sp, m, m + 2, m - 2];
   const players = {};
   const means = [45, 38, 30, 26, 34, 32, 28, 36];
@@ -258,7 +258,7 @@ for (const home of window.HOME_LEAGUES) {
 {
   // Win the matchup: ahead, bank sooner; behind, hold out for more.
   const LockIn = load("js/lockin.js");
-  const g = (date, state, extra) => ({ date, state, opp: "XXX", home: true, ...extra });
+  const g = (date, state, extra) => ({ date, state, opp: "XXX", home: true, lineupEligible: state === "done", ...extra });
   const players = { a: { hist: [10, 20, 30, 40, 50, 15, 25, 35, 45, 30], slot: 0,
     games: [g("2026-10-21", "done", { pts: 30 }), g("2026-10-23", "upcoming", { proj: 30 }), g("2026-10-25", "upcoming", { proj: 30 })] } };
   const run = (goal, oppTotals) => LockIn.plan({ slots: ["UTIL"], fits: () => true, today: "2026-10-22", players, goal, oppTotals }).decisions[0].target;
@@ -285,7 +285,7 @@ for (const home of window.HOME_LEAGUES) {
   });
   test("lock-in: a player with no games left can give up his slot", () => {
     const plan = LockIn.plan({ slots: ["G"], fits: () => true, today: "2026-11-01", players: {
-      low: { hist: [20, 20, 20, 20, 20], slot: 0, games: [{ date: "2026-10-30", state: "done", pts: 12 }] },
+      low: { hist: [20, 20, 20, 20, 20], slot: 0, games: [{ date: "2026-10-30", state: "done", pts: 12, lineupEligible: true }] },
       bench: { hist: [35, 30, 40, 32, 38], slot: null, games: [{ date: "2026-11-01", state: "upcoming", proj: 35 }] },
     } });
     const d = plan.decisions[0];
@@ -293,6 +293,7 @@ for (const home of window.HOME_LEAGUES) {
   });
 }
 
+test("recommendation correctness regressions", () => require("./recommendations.js"));
 test("performance scorecard: ranks, eligibility and leakage guards", () => require("./performance.js"));
 test("team action cards render in both sports and handle missing data", () => {
   require("node:child_process").execFileSync(process.execPath, [path.join(__dirname, "actions.js")], { stdio: "pipe", timeout: 20000 });

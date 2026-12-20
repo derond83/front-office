@@ -6,7 +6,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 async function run() {
-  const env = vm.createContext({ console });
+  const env = vm.createContext({ console, URLSearchParams, AbortSignal });
   env.window = env;
   const load = (file) => vm.runInContext(fs.readFileSync(path.join(__dirname, "..", file), "utf8"), env, { filename: file });
   for (const file of ["js/common.js", "js/trades.js", "js/draft.js", "js/lineup.js", "data/home.js",
@@ -49,6 +49,52 @@ async function run() {
     assert.match(el.innerHTML, /Open full matchup/);
     assert.doesNotMatch(el.innerHTML, /undefined|NaN/);
   }
+  // Exercise the same rendering entry point as the NFL Team and Matchup tabs:
+  // live schedule + current Sleeper starters + a starter who is already locked.
+  env.AbortSignal = AbortSignal;
+  env.URLSearchParams = URLSearchParams;
+  const now = Date.parse("2030-12-19T23:00:00Z");
+  let tick = now, failSchedule = false;
+  env.Date = class extends Date { static now() { return tick; } };
+  const projSaved = env.PROJ_NFL;
+  env.PROJ_NFL = { season: 2030, week: 15, updated: "2030-12-19T21:00:00Z",
+    players: { fixed: { s: { pts: 12 } }, qb: { s: { pts: 25 } }, wr: { s: { pts: 10 } }, sub: { s: { pts: 16 } } } };
+  const mock = (abbreviations, hours, state) => ({
+    season: { year: 2030, type: 2 }, week: { number: 15 }, date: new Date(now + hours * 3_600_000).toISOString(),
+    status: { type: { state, completed: state === "post" } },
+    competitions: [{ competitors: abbreviations.map(abbreviation => ({ team: { abbreviation } })) }]
+  });
+  env.fetch = async url => {
+    assert.match(url, /scoreboard\?dates=2030&seasontype=2&week=15/);
+    if (failSchedule) throw new Error("No verified schedule");
+    return { ok: true, json: async () => ({ events: [mock(["PHI", "WAS"], -4, "post"), mock(["DAL", "NYG"], 24, "pre")] }) };
+  };
+  env.DH.sleeper = { get: async () => [{ roster_id: 1, starters: ["fixed", "wr"], starters_points: [19, 0] }] };
+  const gameCtx = { id: "fixture", rosterId: 1, store: { get: (k, v) => v }, rerender() {}, data: {
+    league: { season: "2030", roster_positions: ["QB", "WR", "BN", "BN"], scoring_settings: { pts: 1 } },
+    state: { season: "2030", week: 15, season_type: "regular" },
+    rosters: [{ roster_id: 1, players: ["fixed", "qb", "wr", "sub"] }],
+    players: { fixed: { team: "PHI", full_name: "Already played" }, qb: { team: "DAL", full_name: "Bench QB" },
+      wr: { team: "DAL", full_name: "Current WR" }, sub: { team: "NYG", full_name: "Eligible WR" } }
+  } };
+  const slotFits = (id, slot) => (["qb", "fixed"].includes(id) ? "QB" : "WR") === slot;
+  const sp = { sport: "nfl", fits: slotFits, chips: () => "", groupsOf: () => [], spread: () => 1, compact: true };
+  const render = () => env.DH.matchupHtml(gameCtx, sp);
+  assert.match(render(), /Checking kickoff times/);
+  await new Promise(resolve => setImmediate(resolve));
+  const changes = render();
+  assert.match(changes, /Eligible WR.*currently Current WR/);
+  assert.match(changes, /\+6\.0 projected points/);
+  assert.doesNotMatch(changes, /Bench QB|Already played/);
+  assert.match(env.DH.matchupHtml(gameCtx, { ...sp, compact: false }), /Eligible WR.*currently Current WR/);
+  failSchedule = true;
+  tick += 70_000;
+  assert.match(render(), /Checking kickoff times/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(render(), /No lineup changes suggested/);
+  env.Date = Date;
+  env.PROJ_NFL = projSaved;
+
   env.document = { addEventListener() {} };
   load("js/lockin.js");
   load("nba/lockin-view.js");

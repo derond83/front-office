@@ -28,7 +28,7 @@
   function knobs(result) {
     const k = {
       winNow: { label: "Win now ↔ dynasty", min: 0, max: 1, step: 0.1, fmt: (v) => (v === 0 ? "Dynasty" : v === 1 ? "This season" : `${Math.round(v * 100)}% now`),
-        help: `0 is pure dynasty value. Moving right blends in redraft values for offense${result.hasIdp ? " and leans IDP toward this season, with less age discount" : ""}.` },
+        help: `0 is pure dynasty value. Moving right blends in redraft values for available offensive players${result.hasIdp ? " and leans IDP toward this season, with less age discount" : ""}.` },
     };
     if (result.hasIdp) Object.assign(k, {
       idpSpots: { label: "IDP roster spots", min: Math.max(0, result.idpSlots.length), max: Math.min(result.maxActive, result.idpSlots.length + 8), step: 1,
@@ -103,7 +103,9 @@
         const line = (label, v) => `<tr><td>${esc(label)}<small class="valuation-note">
           ${esc(v.dynastyFormat)}${v.dynastyAsOf ? ` · dynasty snapshot ${esc(v.dynastyAsOf)}` : ""}</small></td>
           <td class="num">${num(v.dynasty)}</td><td class="num">${num(v.redraft)}</td></tr>`;
-        const blend = p.dynasty != null && p.redraft != null
+        const blend = p.unavailable
+          ? `${esc(p.injury)} · Redraft excluded while unavailable. Raw dynasty is retained; no immediate lineup help.`
+          : p.dynasty != null && p.redraft != null
           ? `Win-now is ${pct(result.cfg.winNow)}; the model weights redraft by that share.`
           : "One input is missing, so the model uses the available value.";
         body = `<p class="small"><strong>Model value: ${num(p.value)}</strong> · ${blend}</p>
@@ -309,7 +311,7 @@
         if (mine) action = slot === "TX" || slot === "IR" ? '<span class="muted small">Never dropped</span>' : lockBtn(p);
         else {
           const d = p.drop && p.drop !== "open" ? result.info[p.drop] : null;
-          action = p.drop === "open" ? '<span class="muted">Open spot</span>'
+          action = p.unavailable ? '<span class="muted">Unavailable now</span>' : p.drop === "open" ? '<span class="muted">Open spot</span>'
             : d ? `${esc(d.name)} <span class="muted">${d.domain === "off" ? int(d.value) : d.value.toFixed(1)}</span>${p.dropKind === "balance" ? ' <span class="tag warn">depth</span>' : ""}`
             : '<span class="muted">Not an upgrade</span>';
         }
@@ -371,7 +373,7 @@
           <tbody>${rows}</tbody></table></div>
       </section>
       <footer>
-        <p><strong>Offense.</strong> Values come from <a href="https://keeptradecut.com/dynasty-rankings" target="_blank" rel="noopener">KeepTradeCut</a> or <a href="https://dynasty-daddy.com/" target="_blank" rel="noopener">Dynasty Daddy</a>, picked in the menu at the top, in this league's format: ${esc(result.format.label)}. Superflex is used when the league has a superflex slot or two QB slots; the TE-premium level follows KeepTradeCut's own guidance (TE slots and the TE reception bonus). The other source is shown alongside for comparison. With the win-now setting above 0, redraft values are blended in when present. If only one estimate is available, the model uses it without filling missing values with zero. Trade market comparisons still use dynasty values.</p>
+        <p><strong>Offense.</strong> Values come from <a href="https://keeptradecut.com/dynasty-rankings" target="_blank" rel="noopener">KeepTradeCut</a> or <a href="https://dynasty-daddy.com/" target="_blank" rel="noopener">Dynasty Daddy</a>, picked in the menu at the top, in this league's format: ${esc(result.format.label)}. Superflex is used when the league has a superflex slot or two QB slots; the TE-premium level follows KeepTradeCut's own guidance (TE slots and the TE reception bonus). The other source is shown alongside for comparison. With Win-now above 0, redraft is blended in for available players only. Players listed as out retain dynasty value but are not recommended as adds or trades. If only one estimate is available, the model uses it without filling missing values with zero. Trade market comparisons still use dynasty values.</p>
         ${result.hasIdp ? `<p><strong>IDP.</strong> Neither source values defenders, so IDP value is built from Sleeper stats for the last three seasons, scored with this league's settings. This season counts most. A player's own big plays are mostly replaced by the position average for his snaps, so tackles and sacks drive value. His per-snap production is projected at the snaps he's playing now, short samples are pulled toward a replacement-level player, and value is discounted with age. It's then blended with the free <a href="https://www.fantasypros.com/nfl/rankings/dynasty-lb.php" target="_blank" rel="noopener">FantasyPros dynasty DL / LB / DB rankings</a>: the #k player there is worth what the model's #k player is worth. The unit is roughly points per game; the small number after it is points per game above a waiver-level player at his position.</p>` : ""}
         <p><strong>Moves.</strong> A roster keeps enough players at each position to fill its dedicated starting slots plus one (${Object.entries(result.minDepth).filter(([, v]) => v).map(([g, v]) => `${v} ${g}`).join(", ")}; dual-eligible players count for both).${result.hasIdp ? " Offense and IDP are managed separately: the Settings tab sets how many active roster spots are IDP, and a move only swaps an offensive player for a defender (or back) to restore that split. Every other move stays on one side of the ball and is judged by that side's own values." : ""} Moves can fill a shortfall, but will not trade down in modeled value just to hit a depth target. Taxi and IR players are never dropped, and neither is anyone you lock.</p>
         <p><strong>Refreshing data.</strong> Your league loads live from Sleeper every time you open it. Values${result.hasIdp ? ", IDP stats" : ""} and rankings are refreshed once a day by a scheduled GitHub Action ("Refresh data and deploy" on the repository's Actions tab).</p>

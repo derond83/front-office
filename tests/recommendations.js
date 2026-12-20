@@ -95,3 +95,17 @@ values.sources.ktc.dynasty["1qb"].r2 = [5000, 0];
 assert.equal(run().moves[0].drop.id, "otherq", "still recommend a value-preserving depth fix");
 values.sources.ktc.redraft["1qb"].q2 = [0, 0];
 assert.equal(run({ winNow: 1 }).info.q2.value, 0, "a supplied zero is not a missing estimate");
+
+const injuredLeague = { season: "2026", roster_positions: ["TE", "BN", "BN"] };
+const injuryCheck = status => NFL.analyze({ league: injuredLeague, rosters: [{ roster_id: 1, players: ["backup"] }], players: {
+  backup: { fantasy_positions: ["TE"] }, target: { fantasy_positions: ["TE"], injury_status: status },
+}}, { sources: { ktc: { dynasty: { "1qb": { backup: [1500, 0], target: [2823, 0] } },
+  redraft: { "1qb": { target: [4334, 0] } } } } }, null, 1, { winNow: .8, trades: false });
+assert.equal(Math.round(injuryCheck(null).info.target.value), 4032);
+for (const status of ["Out", "IR"]) {
+  const evaluated = injuryCheck(status);
+  assert.equal(evaluated.info.target.value, 2823, "no redraft uplift when availability is ruled out");
+  assert.equal(evaluated.info.target.redraft, 4334, "leave the source value auditable");
+  assert.equal(evaluated.waivers.find(p => p.id === "target").drop, null, "no claim when unavailable");
+  assert.ok(!evaluated.moves.some(m => m.add.id === "target"));
+}

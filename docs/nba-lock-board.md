@@ -3,9 +3,9 @@
 The matchup score is the score posted by Sleeper, not our estimated finish or the
 sum of recorded locks. Front Office only reads Sleeper. On the Lineup grid, tap the exact finished score you already locked in Sleeper.
 Tap a recorded score again to undo only the Front Office record. Even if the player has played again, the saved game ID
-selects the original box score for the current league, week and slot. If that
-conflicts with Sleeper's posted points, show both and ask the user to verify.
-The entry is a user assertion, not confirmation that Sleeper accepted a lock.
+selects the original box score for the current league, week and slot. Later posted points do not invalidate the record. Only the selected game
+can update those points. The entry records the user's confirmation; the
+public API does not verify individual locks.
 
 Green **Lock if open** and amber **Hold** are recommendations, not a Sleeper
 confirmation. Only the previously started finished game still credited before
@@ -20,7 +20,7 @@ lineup-at-tipoff or expose an explicit lock flag.
 ## Comparing Lock and Hold
 
 - Replay paired player outcomes on the actual remaining schedule, with
-  previously recorded/inferred locks fixed. One scoring game per slot; every
+  user-recorded locks fixed (opponent projections may use inferred locks). One scoring game per slot; every
   future start must fit an open position. Closing a slot removes its player too.
 - Compare the current slot and genuinely empty eligible alternatives. Compare
   forecast matchup wins first (if the goal is wins), then expected weekly points.

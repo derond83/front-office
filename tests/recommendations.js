@@ -61,29 +61,32 @@ assert.equal(injured.today.startNow.length, 0, "do not recommend a confirmed out
   const ids = Object.keys(map), points = ids.map(() => 45.1);
   const run = marks => LockIn.lockEvidence(ids, points, id => map[id], marks);
   assert.deepEqual(Object.keys(run().inferred), ["0"]);
-  assert.deepEqual(run().uncertain.map(x => x.pid), ["b","c","d","e"]);
+  assert.deepEqual(run().uncertain.map(x => x.pid), ["a","b","c","d","e"]);
+  assert.deepEqual(run().locks, {}, "an inferred score does not close a user slot");
   assert.equal(run().uncertain.find(x => x.pid === "d").game, null);
   const result = run({ 1: { pid: "x", pts: 45.1 }, 2: { pid: "c", pts: 22 }, 4: { pid: "e", pts: 45.1, date: old.date } });
-  assert.deepEqual(Object.keys(result.locks), ["0", "4"]);
+  assert.deepEqual(Object.keys(result.locks), ["4"]);
   assert.equal(result.locks[4].auto, undefined);
-  assert.deepEqual(result.uncertain.map(x => x.pid), ["b","c","d"]);
+  assert.deepEqual(result.uncertain.map(x => x.pid), ["a","b","c","d"]);
 }
 
 // A missed visit doesn't invalidate a prior Sleeper lock. An explicit game ID is
 // independent of what the latest score says and never transfers to a new occupant.
 {
-  const older = { gid: "mon", date: "2026-12-14", state: "done", pts: 47 };
-  const newer = { gid: "wed", date: "2026-12-16", state: "done", pts: 12 };
+  const older = { gid: "mon", date: "2026-12-14", state: "done", pts: 56.5 };
+  const newer = { gid: "wed", date: "2026-12-16", state: "done", pts: 31.3 };
   const run = (pid, points, mark) => LockIn.lockEvidence([pid], [points], () => [older, newer], { 0: mark });
-  const recorded = { pid: "starter", gid: "mon", date: older.date, pts: 47 };
-  const result = run("starter", 12, recorded);
-  assert.equal(result.locks[0].pts, 47);
-  assert.equal(result.conflicts[0].posted, 12);
+  const recorded = { pid: "starter", gid: "mon", date: older.date, pts: 56.5, recordedAt: "2026-12-16T00:00:00Z" };
+  const result = run("starter", 31.3, recorded);
+  assert.equal(result.locks[0].pts, 56.5);
+  assert.equal(result.uncertain.length, 0);
   assert.equal(result.inferred[0], undefined);
-  assert.equal(run("starter", 47, recorded).conflicts.length, 0);
+  assert.equal(run("starter", 56.5, recorded).locks[0].pts, 56.5);
+  assert.equal(run("starter", 31.3, { ...recorded, gid: null }).locks[0].pts, 56.5);
+  assert.equal(LockIn.lockEvidence(["starter"], [31.3], () => [newer], { 0: recorded }).locks[0].pts, 56.5);
   assert.equal(run("new-player", 12, recorded).locks[0], undefined);
-  assert.equal(run("starter", 12, { ...recorded, gid: "missing" }).locks[0], undefined);
-  assert.equal(LockIn.creditedGame([older, newer], 47), null, "Monday can be recorded but not newly locked after Wednesday");
+  assert.equal(run("starter", 12, { ...recorded, gid: "missing", recordedAt: null }).locks[0], undefined);
+  assert.equal(LockIn.creditedGame([older, newer], 56.5), null, "Monday can be recorded but not newly locked after Wednesday");
 }
 
 // Exact, one-slot opportunity cost: a bench player's past 100 can never count,

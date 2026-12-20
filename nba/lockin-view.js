@@ -154,10 +154,10 @@
         }
         ps[id] = { hist: thisWeek.concat(older), games, injury: injury(id), slot: idx >= 0 && idx < slots.length ? idx : null };
       }
-      const { locks, uncertain, conflicts } = window.LockIn.lockEvidence(starters.slice(0, slots.length),
+      const { locks, inferred, uncertain } = window.LockIn.lockEvidence(starters.slice(0, slots.length),
         m?.starters_points || [], id => ps[id]?.games, marked);
-      const plan = window.LockIn.plan({ slots, fits: sp.fits, players: ps, locks, today, cushion: sp.cushion || 0, ...extra });
-      return { plan, ps, starters, locks, uncertain, conflicts };
+      const plan = window.LockIn.plan({ slots, fits: sp.fits, players: ps, locks: extra.opponent ? inferred : locks, today, cushion: sp.cushion || 0, ...extra });
+      return { plan, ps, starters, locks, inferred, uncertain };
     }
 
     const mineRoster = data.rosters.find((r) => String(r.roster_id) === String(ctx.rosterId));
@@ -192,10 +192,7 @@
     const posted = (m) => Number.isFinite(m?.points) ? f1(m.points) : "—";
     const scoreStrip = `<div class="nba-posted"><span>Week ${week} · Sleeper score</span>
       <strong>You ${posted(myM)}${oppName ? ` <span aria-hidden="true">:</span> ${posted(oppM)} ${esc(oppName)}` : ""}</strong>
-      <span>${nLocked} of ${slots.length} slots identified as locked</span><button type="button" class="linklike small" data-lockin-refresh>Refresh scores</button></div>`;
-    const dispute = me.conflicts.length ? `<aside class="nba-check-first"><strong>Recorded points differ from Sleeper’s posted total.</strong>
-      Front Office is using your recorded games: ${me.conflicts.map(c => `${esc(pname(c.pid))} ${f1(c.recorded)} (Sleeper shows ${f1(c.posted)})`).join("; ")}.
-      Check the actual locks in Sleeper before following lineup advice.</aside>` : "";
+      <span>${nLocked} of ${slots.length} locks recorded</span><button type="button" class="linklike small" data-lockin-refresh>Refresh scores</button></div>`;
     const curOpen = P.openIdx.map(i => me.starters[i]).filter(Boolean);
     const placedToday = new Set(Object.values(T.lineup));
     const lockNow = P.decisions.filter(d => d.rec === "lock");
@@ -210,7 +207,6 @@
     const available = lockNow.filter(d => !waitForLive || d.moveFrom == null);
     const starts = waitForLive ? [] : ins;
     const lineupConditional = me.uncertain.length > 0 && (starts.length > 0 || available.some(d => d.moveFrom != null));
-    const verifyFirst = lineupConditional || available.some(d => unknownSlots.has(d.slot));
     const nextFor = d => P.info[d.pid]?.upcoming[0];
     const lockDeadline = d => nextFor(d) ? `Before his next tipoff (${tip(nextFor(d), today)})` : "No more games for him this week";
     // The model builds the lineup assuming the locks above are made. Don’t present starts as independent commands.
@@ -250,19 +246,17 @@
 
     const plan = `<div class="nba-next">
       ${scoreStrip}
-      ${dispute}
       ${ctx.teamGuessed ? '<p role="status">Choose your team before using the lineup plan.</p>' : `
-      ${verifyFirst ? `<aside class="nba-check-first"><strong>First, check Sleeper.</strong> ${lineupConditional ? "The lineup plan assumes unverified slots are open. Tap any already-locked score in the Lineup grid first." : "Only lock a score if Sleeper still shows the option."}</aside>` : ""}
       ${phase("Lock finished scores first", lockItems)}
       ${phase(lockItems.length ? "Then set your starters" : "Set your starters before tipoff", moveItems,
-        lineupConditional ? "Only follow these moves after checking the unverified slots." : "")}
+        lineupConditional ? "These moves assume unrecorded slots are open." : "")}
       ${waitForLive || !lockItems.length && !moveItems.length ? `<p class="nba-no-move">${state}</p>` : ""}
       ${holdItems.length ? phase("Leave these scores unlocked", holdItems.slice(0, sp.compact ? 2 : holdItems.length),
         sp.compact && holdItems.length > 2 ? "More decisions in Lineup." : "") : ""}
       `}
     </div>`;
     const log = () => {
-      if (!DH.privateDecisionPanel || ctx.teamGuessed || me.conflicts.length) return "";
+      if (!DH.privateDecisionPanel || ctx.teamGuessed) return "";
       const retrieved = cache.get(mkey)?.at || 0;
       const checkedAt = Math.min(wk.at, retrieved);
       const verified = wk.verified && myM && checkedAt > 0 && Date.now() - checkedAt < 60000;
@@ -295,12 +289,13 @@
         return `<span class="nba-score nba-score-neutral"><small>${title}</small><span>${note}</span></span>`;
       }
       if (!Number.isFinite(g.pts)) return "";
-      const selected = isSameGame(l, g), own = selected && !l.auto;
+      const own = isSameGame(l, g);
+      const hint = slot != null && !l && isSameGame(me.inferred[slot], g);
       const canRecord = slot != null && g.gid != null;
       const allowCall = !l && d?.game === g && !(waitForLive && d.moveFrom != null);
-      const label = selected ? (own ? "Locked ✓" : "Likely locked")
+      const label = own ? "Locked ✓" : hint ? "Check lock"
         : allowCall ? (d.rec === "lock" ? "Lock if open" : "Hold") : slot == null ? "Bench" : "Finished";
-      const kind = selected ? "recorded" : allowCall ? d.rec : "neutral";
+      const kind = own ? "recorded" : hint ? "hold" : allowCall ? d.rec : "neutral";
       const content = `<small>${title}</small><strong>${f1(g.pts)}</strong><span>${label}</span>`;
       if (!canRecord) return `<span class="nba-score nba-score-${kind}">${content}</span>`;
       const action = own ? `data-unlockin="${slot}"` : `data-lockin="${slot}" data-pts="${g.pts}" data-date="${esc(g.date)}"`;
@@ -325,7 +320,7 @@
     return `<section class="card section nba-game-grid" aria-labelledby="nba-grid-title">
       <div class="nba-grid-head"><div><h2 id="nba-grid-title">Lock-In grid</h2><p>Tap the score you already locked in Sleeper. Tap it again to undo the record here.</p></div>
         <a class="more" href="#/${esc(ctx.id)}/today">See Today</a></div>
-      ${scoreStrip}${dispute}
+      ${scoreStrip}
       <p class="small" role="status" data-nba-today-status>Today: ${following.join(" · ")}</p>
       <table class="nba-grid" role="table" aria-label="Weekly basketball scores and lock targets">
         <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Player / slot</th>${dates.map(date => `<th scope="col" role="columnheader">${dayName(date)}</th>`).join("")}<th scope="col" role="columnheader">Target</th></tr></thead>

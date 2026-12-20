@@ -58,7 +58,7 @@
     ${card("Settings and locks", `
       <p>Open <strong>Settings</strong> (the gear under your team name) to pick your team, make Moves and Trades pickier or looser, and in
         football, switch the values source or lean toward winning now.</p>
-      <p><strong>Lock</strong> players you'd never let go (the Lock button next to any player), and they'll never be suggested as a drop or
+      <p><strong>Protect</strong> players you would not trade or drop in Settings → Protected players, and they'll never be suggested as a drop or
         trade piece.</p>`)}
 
     ${card("Your data and other devices", `

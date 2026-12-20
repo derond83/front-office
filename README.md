@@ -17,7 +17,7 @@ Front Office gives waiver, trade, lineup and rookie-draft advice for Sleeper **d
   has positional balance and the player list; **League** has the league value table. Section links and the back
   button work using `#/<league id>/<tab>`. **Settings** is under your team name. See the [decision UI direction](docs/decision-ui.md).
 - **Settings** (per league, saved in this browser): your team, offensive values source (football), how waiver moves
-  and trades are judged, trade values source (basketball), and your locked players.
+  and trades are judged, trade values source (basketball), and your protected players. Use Settings → Protected players in either sport.
 - **Leagues page** (top right, or **＋ Add league**). A first visit starts here with a short welcome.
   - *Your Sleeper account*: enter your username once. Every league then opens on your team, your leagues are listed
     for one-click adding, and leagues are followed when Sleeper starts a new season (a dynasty league gets a new id
@@ -31,7 +31,7 @@ Front Office gives waiver, trade, lineup and rookie-draft advice for Sleeper **d
 
 ## Sync across devices
 
-Your leagues, team picks, locked players and Settings sync through a small Cloudflare Worker (`worker/`) over Workers KV,
+Your leagues, team picks, protected players and Settings sync through a small Cloudflare Worker (`worker/`) over Workers KV,
 on Cloudflare's free tier.
 
 - Sync turns on by itself the first time you add a league or change a setting: the browser makes a random **sync key**

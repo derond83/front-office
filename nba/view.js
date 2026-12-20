@@ -304,7 +304,7 @@
 
     const tabBody = () => (ctx.tab === "today" ? DH.actionsHtml(ctx, {
       lineup: tabs.some((t) => t.id === "matchup") && !ctx.teamGuessed ? matchupHtml(true) : "", lineupTitle: matchupMode() === "lockin" ? "Basketball: what to do in Sleeper" : "Start / sit",
-      lineupLink: matchupMode() === "lockin" ? "Lineup: all targets and past locks" : undefined,
+      lineupLink: matchupMode() === "lockin" ? "Open Lock-In grid" : undefined,
       draft: tabs.some((t) => t.id === "draft"), inSeason: tabs.some((t) => t.id === "matchup"), moves: result.moves, trades: result.trades, info: result.info,
       formatTrade: (v) => Math.round(v).toLocaleString(),
     }) : ctx.tab === "team" ? `${positionsHtml()}${playersTab()}` : ctx.tab === "trades" ? tradesTab()

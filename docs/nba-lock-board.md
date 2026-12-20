@@ -1,20 +1,21 @@
 # NBA Lock-In catch-up board
 
 The matchup score is the score posted by Sleeper, not our estimated finish or the
-sum of recorded locks. Front Office only reads Sleeper. Use **Record a past lock
-from Sleeper** on Lineup after making the actual lock there: choose the player
-and exact finished game. Even if the player has played again, the saved game ID
+sum of recorded locks. Front Office only reads Sleeper. On the Lineup grid, tap the exact finished score you already locked in Sleeper.
+Tap a recorded score again to undo only the Front Office record. Even if the player has played again, the saved game ID
 selects the original box score for the current league, week and slot. If that
 conflicts with Sleeper's posted points, show both and ask the user to verify.
 The entry is a user assertion, not confirmation that Sleeper accepted a lock.
 
-A new lock is different: the app only offers a preview for a finished starter
-score matching Sleeper's posted slot and before the next tipoff. Preview is
-temporary, does not change the matchup or decision log, and recalculates the
-remaining open slots. Older games and past bench games may appear in history
-but are not newly lockable. A past lock may be recorded only for an identified
-current starter and a real, completed game. The public feed does not establish
-historical lineup-at-tipoff or expose an explicit lock flag.
+Green **Lock if open** and amber **Hold** are recommendations, not a Sleeper
+confirmation. Only the previously started finished game still credited before
+the next tipoff qualifies for a new lock; the grid shows historical scores for
+bookkeeping. Clicking a score never submits a new lock to Sleeper. A past lock
+may be recorded only for an identified current starter and a completed game.
+Editing a score recomputes Today immediately, including in another open tab on
+the same browser. Roster moves list which player to bench only if a replacement
+has an identified starting slot. The public feed does not establish historical
+lineup-at-tipoff or expose an explicit lock flag.
 
 ## Comparing Lock and Hold
 
@@ -35,6 +36,5 @@ historical lineup-at-tipoff or expose an explicit lock flag.
 
 Validation includes an exact one-slot 70 × 95% expectation, a past 100-point
 bench score that cannot count, a spare-slot control, several competing
-positions, a recorded historical lock with a conflicting running score, and a
-preview that cannot write to Sleeper. The simulation is a finite-sample
+positions, a recorded historical lock with a conflicting running score, and recording a score without writing to Sleeper. The simulation is a finite-sample
 planning aid; no improvement in real head-to-head wins is claimed.

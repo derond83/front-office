@@ -157,21 +157,19 @@ async function run() {
   }
   assert.match(lockEl.innerHTML, /Basketball: what to do in Sleeper/);
   assert.match(lockEl.innerHTML, /Sleeper score[\s\S]*You 0.0/);
-  assert.match(lockEl.innerHTML, /Lineup: all targets and past locks/);
-  assert.match(lockEl.innerHTML, /How Lock-In works/);
-  assert.doesNotMatch(lockEl.innerHTML, /Projected finish|All slots and bench/);
-  assert.match(lockEl.innerHTML, /inferred from Sleeper/);
+  assert.match(lockEl.innerHTML, /Open Lock-In grid/);
+  assert.doesNotMatch(lockEl.innerHTML, /<table class="nba-grid"|Projected finish|All slots and bench/);
   assert.doesNotMatch(lockEl.innerHTML, /Waiting for current starters/);
   env.DH.sports.nba.render({ ...lockCtx, tab: "matchup" }, lockEl);
   const full = lockEl.innerHTML;
-  assert.ok(full.indexOf('class="nba-next"') < full.indexOf("Projected finish"));
-  for (const detail of ["Projected finish", "Today’s lineup by slot", "All slots and bench"]) {
-    assert.ok(full.includes(`<details class="section fold"><summary><h2>${detail}`), detail);
-  }
+  assert.match(full, /<h2 id="nba-grid-title">Lock-In grid<\/h2>/);
+  assert.equal((full.match(/<table class="nba-grid"/g) || []).length, 1);
+  assert.match(full, /Tap the score you already locked in Sleeper/);
+  assert.doesNotMatch(full, /Projected finish|All slots and bench|Preview lock/);
   // Same user flow with a score to bank and a bench player to start.
   const day = new Date(today + "T12:00:00Z"), yesterday = new Date(+day - 86_400_000).toISOString().slice(0, 10);
   const tomorrow = new Date(+day + 86_400_000).toISOString().slice(0, 10);
-  const lockId = "401", startId = "402", rosterId = 1;
+  const lockId = "401", startId = "402", benchId = "403", rosterId = 1;
   const planSchedule = [
     { game_id: "past", week: gameWeek, date: yesterday, status: "complete", home: { team: "AAA" }, away: { team: "XXX" } },
     { game_id: "next", week: gameWeek, date: tomorrow, status: "pre_game", home: { team: "AAA" }, away: { team: "XXX" } },
@@ -179,28 +177,34 @@ async function run() {
   ];
   env.fetch = async url => ({ ok: true, json: async () => url.includes("/schedule/") ? planSchedule
     : url.includes("/stats/") ? [{ player_id: lockId, game_id: "past", date: yesterday, stats: { gp: 1, pts: 110 } }] : [] });
-  env.DH.sleeper = { get: async () => [{ roster_id: rosterId, starters: [lockId, "0"], starters_points: [110, 0], points: 110 }] };
-  const planCtx = { ...lockCtx, id: "789", rosterId, tab: "matchup", data: {
+  env.DH.sleeper = { get: async () => [{ roster_id: rosterId, starters: [lockId, benchId], starters_points: [110, 0], points: 110 }] };
+  let nbaSaved = null;
+  const planCtx = { ...lockCtx, id: "789", rosterId, tab: "matchup",
+    store: { get: (k, d) => nbaSaved ?? d, set: (k, v) => { nbaSaved = v; } }, data: {
     ...lockCtx.data, state: { ...snap.state, season: "2099" }, league: { roster_positions: ["G", "UTIL"], scoring_settings: { pts: 1 } },
-    rosters: [{ roster_id: rosterId, players: [lockId, startId], starters: [lockId, "0"] }],
-    players: { [lockId]: { full_name: "<Lock player>", team: "AAA" }, [startId]: { full_name: "Start player", team: "BBB" } },
+    rosters: [{ roster_id: rosterId, players: [lockId, startId, benchId], starters: [lockId, benchId] }],
+    players: { [lockId]: { full_name: "<Lock player>", team: "AAA" }, [startId]: { full_name: "Start player", team: "BBB" }, [benchId]: { full_name: "Bench player", team: "CCC" } },
   } };
   const planSp = { chips: () => "", groupsOf: () => [], fits: () => true };
-  const drawPlan = () => env.DH.lockinHtml(planCtx, planSp);
+  const drawPlan = (compact = false) => env.DH.lockinHtml({ ...planCtx, tab: compact ? "today" : "matchup" }, { ...planSp, compact });
   for (let n = 0; n < 3; n++) { drawPlan(); await new Promise(resolve => setImmediate(resolve)); }
-  const scripted = drawPlan();
+  const scripted = drawPlan(true);
   const verify = scripted.indexOf("First, check Sleeper.");
   assert.ok(verify >= 0 && verify < scripted.indexOf("Lock finished scores first"));
   assert.match(scripted, /If still open: Lock &lt;Lock player&gt; for 110.0/);
   assert.match(scripted, /Before his next tipoff/);
-  assert.match(scripted, /Then set your starters[\s\S]*Start Start player in UTIL[\s\S]*before tipoff/);
-  assert.match(scripted, /Already locked in Sleeper/);
-  assert.match(scripted, /Catch up on this week’s games/);
-  assert.match(scripted, /Record a past lock from Sleeper/);
-  assert.match(scripted, /data-gid="past"/);
-  assert.match(scripted, /Preview lock in G/);
-  assert.match(scripted, /Target[s]? /i);
-  assert.doesNotMatch(scripted, /<Lock player>|<strong>Bench /);
+  assert.match(scripted, /Then set your starters[\s\S]*Start Start player in UTIL[\s\S]*Before tipoff/);
+  assert.match(scripted, /<strong>Bench Bench player\.<\/strong>/);
+  assert.doesNotMatch(scripted, /<Lock player>|<table class="nba-grid"/);
+  const scoreGrid = drawPlan();
+  assert.match(scoreGrid, /data-gid="past"/);
+  assert.match(scoreGrid, /Today: 1 to lock · 1 lineup change/);
+  assert.match(scoreGrid, /Record Sleeper lock for &lt;Lock player&gt;/);
+  nbaSaved = { season: 2099, week: gameWeek, slots: { 0: { pid: lockId, pts: 110, gid: "past", date: yesterday } } };
+  const after = drawPlan(true);
+  assert.doesNotMatch(after, /If still open: Lock|Lock finished scores first/);
+  assert.match(after, /Start Start player in UTIL[\s\S]*Bench Bench player/);
+  assert.match(drawPlan(), /Today: 0 to lock · 1 lineup change/);
   const later = Date.now() + 6 * 60_000;
   env.Date = class extends Date { static now() { return later; } };
   env.fetch = async () => { throw new Error("Offline during refresh"); };

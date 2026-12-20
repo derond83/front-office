@@ -116,7 +116,7 @@
         <a class="settings-link" href="#/${esc(ctx.id)}/settings"${ctx.tab === "settings" ? ' aria-current="page"' : ""}>${DH.icon("gear")}<span>Settings</span></a>
       </div>
     </header>
-    ${ctx.tab !== "today" && !ctx.teamGuessed && !DH.store.get("tipSettings", false) ? `<div class="banner tip" role="note"><span><strong>Tip:</strong> <a href="#/${esc(ctx.id)}/settings">Settings</a> (the gear under your team name) is where you lock players you'd never drop and tune how picky Waivers and Trades are${ctx.entry.sport === "nfl" ? ", or switch between KeepTradeCut and Dynasty Daddy values" : ""}. New here? <a href="#/how">How it works</a>.</span><button type="button" class="more" data-tip-dismiss>Got it</button></div>` : ""}
+    ${ctx.tab !== "today" && !ctx.teamGuessed && !DH.store.get("tipSettings", false) ? `<div class="banner tip" role="note"><span><strong>Tip:</strong> <a href="#/${esc(ctx.id)}/settings">Settings</a> (the gear under your team name) is where you protect players you would not trade or drop and tune how picky Waivers and Trades are${ctx.entry.sport === "nfl" ? ", or switch between KeepTradeCut and Dynasty Daddy values" : ""}. New here? <a href="#/how">How it works</a>.</span><button type="button" class="more" data-tip-dismiss>Got it</button></div>` : ""}
     ${ctx.teamGuessed ? `<div class="banner"><span><strong>Pick your team.</strong> Suggestions are showing for ${esc(team)}. Choose yours in <a href="#/${esc(ctx.id)}/settings">Settings</a>, or add your Sleeper username on the <a href="#/leagues">Leagues</a> page so every league opens on your team.</span></div>` : ""}`;
   };
 
@@ -128,16 +128,54 @@
       <input type="range" id="k-${k}-${esc(ctx.id)}" data-knob="${k}" min="${d.min}" max="${d.max}" step="${d.step}" value="${values[k]}">
       <p>${d.help}</p></div>`).join("")}</div>`;
 
-  /** Locked players with unlock buttons. players: [{ id, name, team, groups }] */
-  DH.lockedListHtml = (locked, players, chips) => {
-    const rows = players.filter((p) => locked.has(String(p.id)));
-    return rows.length
-      ? `<ul class="lrows">${rows.map((p) => `<li class="lrow"><span class="lrow-text"><span class="lname">${esc(p.name)}</span><span class="muted small">${chips(p.groups)} ${esc(p.team || "")}</span></span><span class="lrow-actions">${DH.lockBtn(locked, p)}</span></li>`).join("")}</ul>`
-      : '<p class="muted">No locked players. Use the Lock button on a player in Roster, a recommended move or a trade to keep him off the drop and trade lists.</p>';
+  // Both sports use the same list and existing league-scoped, synced preference.
+  const protectedQuery = new Map();
+  const protectKey = ctx => `${ctx.id}:${ctx.rosterId}`;
+  DH.protectedLink = ctx => `<a class="more protected-link" href="#/${encodeURIComponent(ctx.id)}/settings/protected">Manage protected players</a>`;
+  DH.protectedBadge = (locked, id) => locked.has(String(id)) ? '<span class="tag fit">Protected</span>' : "";
+  const findText = (value) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  DH.protectedPlayersHtml = (ctx, locked, players, chips) => {
+    if (ctx.teamGuessed) return '<p>Choose your team above to manage player protection.</p>';
+    const rows = [...new Map(players.filter(Boolean).map(p => [String(p.id), p])).values()].sort((a, b) =>
+      Number(locked.has(String(b.id))) - Number(locked.has(String(a.id))) || a.name.localeCompare(b.name));
+    if (!rows.length) return '<p>No rostered players to protect.</p>';
+    const query = protectedQuery.get(protectKey(ctx)) || "";
+    const matches = rows.filter(p => findText(p.name).includes(findText(query))).length;
+    return `<div class="protected-panel">
+      <p>Check any player you want Front Office to leave out of trade and drop suggestions. This doesn’t change anything in Sleeper.</p>
+      <div class="protected-tools"><label for="protect-search-${esc(ctx.id)}">Find a rostered player</label>
+        <input type="search" id="protect-search-${esc(ctx.id)}" data-protect-search value="${esc(query)}" placeholder="Player name">
+        <span class="small muted" role="status" data-protect-count>${rows.filter(p => locked.has(String(p.id))).length} protected</span></div>
+      <p data-protect-empty${matches ? " hidden" : ""}>No players match your search.</p>
+      <ul class="protected-rows">${rows.map(p => `<li data-protect-name="${esc(findText(p.name))}"${findText(p.name).includes(findText(query)) ? "" : " hidden"}>
+        <label><input type="checkbox" data-protect-player="${esc(p.id)}"${locked.has(String(p.id)) ? " checked" : ""}>
+          <span><strong>${esc(p.name)}</strong> <span class="small muted">${chips(p.groups || [])} ${esc(p.team || "")}</span></span></label></li>`).join("")}</ul>
+    </div>`;
+  };
+  DH.filterProtectedPlayers = (ctx, input) => {
+    const panel = input.closest(".protected-panel");
+    if (!panel) return;
+    protectedQuery.set(protectKey(ctx), input.value);
+    const q = findText(input.value);
+    let matches = 0;
+    for (const row of panel.querySelectorAll("[data-protect-name]")) {
+      row.hidden = !row.dataset.protectName.includes(q);
+      if (!row.hidden) matches++;
+    }
+    panel.querySelector("[data-protect-empty]").hidden = matches > 0;
+  };
+  DH.setPlayerProtection = (ctx, input) => {
+    if (ctx.tab !== "settings" || ctx.teamGuessed) return;
+    const id = input.dataset.protectPlayer;
+    const locked = new Set((ctx.store.get("locked", []) || []).map(String));
+    input.checked ? locked.add(id) : locked.delete(id);
+    ctx.store.set("locked", [...locked]);
+    ctx.rerender();
+    DH.refocus(`input[data-protect-player="${CSS.escape(id)}"]`);
   };
 
   /** The Settings tab shell; sections: [{ title, note, body }]. */
-  DH.settingsHtml = (sections) => sections.map((s) => `<section class="card section">
+  DH.settingsHtml = (sections) => sections.map((s) => `<section class="card section"${s.anchor ? ` id="${esc(s.anchor)}" tabindex="-1"` : ""}>
       <div class="section-head"><h2>${esc(s.title)}</h2>${s.note ? `<p>${s.note}</p>` : ""}</div>${s.body}</section>`).join("");
 
   // ---------- Rookie draft ----------
@@ -481,10 +519,10 @@
    * Trade suggestion cards. fmt: { name(id), meta(id) (html), value(v) (text), unit, partner(rosterId) (text),
    * group(g) (text) }. t: a TradeEngine suggestion with theirRanks.
    */
-  DH.tradeCards = function (ctx, trades, locked, info, fmt, teams) {
+  DH.tradeCards = function (trades, info, fmt, teams) {
     if (!trades.length) return "";
-    const side = (ids, mineSide) => ids.map((id) => `<li><span class="nm">${esc(info[id].name)}</span>
-        <span class="meta">${fmt.meta(id)}</span>${mineSide ? DH.lockBtn(locked, info[id]) : ""}</li>`).join("");
+    const side = ids => ids.map((id) => `<li><span class="nm">${esc(info[id].name)}</span>
+        <span class="meta">${fmt.meta(id)}</span></li>`).join("");
     const signed = (v) => `${v >= 0 ? "+" : "−"}${fmt.value(Math.abs(v))}`;
     return trades.map((t, i) => {
       const why = [];
@@ -509,9 +547,9 @@
       return `<article class="trade${fmt.brief ? " trade-plain" : ""}">
         <header><span class="step">${i + 1}</span><span>Trade with <strong>${esc(fmt.partner(t.partner))}</strong></span></header>
         <div class="trade-sides">
-          <div class="tside"><span class="verb drop">You give</span><ul>${side(t.give, true)}</ul></div>
+          <div class="tside"><span class="verb drop">You give</span><ul>${side(t.give)}</ul></div>
           <div class="arrow" aria-hidden="true">⇄</div>
-          <div class="tside"><span class="verb add">You get</span><ul>${side(t.get, false)}</ul></div>
+          <div class="tside"><span class="verb add">You get</span><ul>${side(t.get)}</ul></div>
         </div>
         ${fmt.brief ? fmt.brief(t) : `<div class="why">${why.join("")}</div>
         ${drops.length ? `<p class="small muted">${drops.join(" ")}</p>` : ""}`}
@@ -592,11 +630,6 @@
   // Settings is reached from the link under your team name, so it isn't repeated in the tab bar.
   DH.subtabs = (ctx, tabs) => `<nav class="subtabs" aria-label="Sections">${tabs.filter((t) => t.id !== "settings").map((t) =>
     `<a href="#/${esc(ctx.id)}/${t.id}"${t.id === ctx.tab ? ' aria-current="page"' : ""}${t.icon ? ` class="has-icon tab-${t.id}"` : ""}>${t.icon ? DH.icon(t.icon) : ""}<span>${esc(t.label)}</span>${t.badge ? ` <span class="count">${esc(t.badge)}</span>` : ""}</a>`).join("")}</nav>`;
-
-  DH.lockBtn = function (locked, p) {
-    const on = locked.has(String(p.id));
-    return `<button type="button" class="lock" data-lock="${esc(p.id)}" aria-pressed="${on}" aria-label="${on ? "Unlock" : "Lock"} ${esc(p.name)}" title="${on ? "Locked: never suggested as a drop. Click to unlock." : "Lock to keep him out of drop suggestions"}">${on ? "🔒 Locked" : "Lock"}</button>`;
-  };
 
   /** Re-render, then put keyboard focus back on the control with this selector, if it still exists. */
   DH.refocus = function (selector) {

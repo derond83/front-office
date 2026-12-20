@@ -113,7 +113,6 @@
     const rankText = (p) => (p.rank ? `#${p.rank}` : "Unranked");
     const fmt1 = (v) => (v == null || !pointsLeague ? "–" : v.toFixed(1));
     const ageFmt = (v) => (v ? v.toFixed(1) : "–");
-    const lockBtn = (p) => DH.lockBtn(locked, p);
     const nameCell = (p) => `<div class="pname"><button type="button" data-open="${esc(p.id)}" aria-expanded="${view.open.has(p.id)}">${esc(p.name)}</button>
       <span class="team">${esc(p.team)}</span>${moveTag(p.move)}${injTag(p)}${hotTag(p)}</div>`;
     const detailRow = (p, cols) => {
@@ -138,7 +137,7 @@
       const cells = [
         [`${ordinal(me.lineupRank)}<small> of ${result.positions[0].teams}</small>`, "Best lineup, by dynasty value"],
         [needs.length ? needs.join(" · ") : "None", "Positions to address"],
-        [`${me.rosterCount}<small> / ${result.maxActive}</small>`, `Active roster${me.reserve.length ? ` · ${me.reserve.length} on IR` : ""}${me.locked ? ` · ${me.locked} locked` : ""}`],
+        [`${me.rosterCount}<small> / ${result.maxActive}</small>`, `Active roster${me.reserve.length ? ` · ${me.reserve.length} on IR` : ""}${me.locked ? ` · ${me.locked} protected` : ""}`],
         [`$${me.faab}`, "FAAB remaining"],
       ];
       if (rd) cells.push([rd.picks.length ? rd.picks.map((p) => `${p.round}.${String(p.pick).padStart(2, "0")}`).join(", ") : "None", "Your rookie picks"]);
@@ -179,7 +178,7 @@
 
     function movesHtml() {
       const moves = result.moves;
-      const note = `Each add is paired with your weakest player who can go without leaving a position short of starters. A swap has to be a clear dynasty upgrade, about 12 or more ranking spots, before it's listed. Moves are planned in order, so later ones account for earlier ones.${result.me.locked ? ` ${result.me.locked} locked player${result.me.locked > 1 ? "s are" : " is"} never dropped.` : ""}`;
+      const note = `Each add is paired with your weakest player who can go without leaving a position short of starters. A swap has to be a clear dynasty upgrade, about 12 or more ranking spots, before it's listed. Moves are planned in order, so later ones account for earlier ones.${result.me.locked ? ` Protected players are excluded from suggestions.` : ""}`;
       let body;
       if (!moves.length) {
         const best = result.waivers[0];
@@ -200,7 +199,7 @@
             <div class="arrow" aria-hidden="true">⇄</div>
             <div class="side drop"><span class="verb drop">${drop ? "Drop" : "Roster spot"}</span><span class="nm">${drop ? esc(drop.name) : "Open"}</span>
               <span class="meta">${drop ? `${posChips(drop.groups)} ${esc(drop.team)} · ${rankText(drop)} · ${ageFmt(drop.age)} yrs ${injTag(drop)}` : "No drop needed"}</span>
-              ${drop ? lockBtn(drop) : ""}</div>
+              </div>
             <div class="why">${why.join("")}</div>
           </article>`;
         }).join("");
@@ -243,26 +242,20 @@
       }
       const shown = rows.slice(0, count);
       const body = shown.map(({ p, mine, slot }) => {
-        const last = mine
-          ? (slot === "IR" || slot === "TX" ? '<span class="muted small">Never dropped</span>' : lockBtn(p))
-          : p.drop === "open" ? '<span class="muted">Open spot</span>'
-          : p.drop ? `Drop ${esc(result.info[p.drop].name)} <span class="muted">${rankText(result.info[p.drop])}</span>`
-          : '<span class="muted">Not an upgrade</span>';
         const boost = !mine && p.needGroup && result.needs[p.needGroup] >= 0.15 ? ` <span class="tag fit">${p.needGroup} need</span>` : "";
         const fit = p.fit || 0;
         return `<tr class="${mine ? "mine" : ""}">
           <td class="slot">${mine ? esc(DH.fmt.slot(slot)) : '<span class="muted">FA</span>'}</td>
           <td class="num">${p.rank ? `<span class="rank">${p.rank}</span>` : '<span class="muted">UR</span>'}</td>
-          <td>${nameCell(p)}</td><td>${posChips(p.groups)}</td>
+          <td>${nameCell(p)}${mine ? DH.protectedBadge(locked, p.id) : ""}</td><td>${posChips(p.groups)}</td>
           <td class="num">${ageFmt(p.age)}</td><td class="num">${fmt1(p.fpg)}</td>
           <td style="white-space:nowrap"><span class="fitbar"><i style="width:${(fit / maxFit * 100).toFixed(0)}%"></i></span>${fit.toFixed(0)}${boost}</td>
-          <td>${last}</td>
-        </tr>${view.open.has(p.id) ? detailRow(p, 8) : ""}`;
-      }).join("") || '<tr><td colspan="8" class="muted">No players match.</td></tr>';
+        </tr>${view.open.has(p.id) ? detailRow(p, 7) : ""}`;
+      }).join("") || '<tr><td colspan="7" class="muted">No players match.</td></tr>';
       const rest = rows.length - shown.length;
       return `<div class="table-wrap"><table>
           <thead><tr><th>Slot</th><th class="num">Rank</th><th>Player</th><th>Pos</th><th class="num">Age</th>
-            <th class="num" title="Last season's per-game stats scored with this league's settings">FP/G</th><th>Fit</th><th>Suggested drop / keep</th></tr></thead>
+            <th class="num" title="Last season's per-game stats scored with this league's settings">FP/G</th><th>Fit</th></tr></thead>
           <tbody>${body}</tbody></table></div>
         ${rest > 0 ? `<button type="button" class="more" data-more="${shown.length}">Show ${Math.min(PAGE, rest)} more of ${rest}</button>` : ""}`;
     }
@@ -272,6 +265,7 @@
       return `<section class="section">
         <div class="section-head"><h2>Players</h2>
           <p>Your roster and the waiver wire in one list, so you can see where each free agent would slot in. <span class="mine-key">Your players</span> are highlighted, with their slot in the best lineup by dynasty value (your lineup in Sleeper may differ). Fit is dynasty value boosted at positions where you're thin.</p></div>
+        ${DH.protectedLink(ctx)}
         <div class="toolbar">
           <div class="seg" role="group" aria-label="Position filter">${[["all", "All"], ["G", "G"], ["F", "F"], ["C", "C"]].map(([v, l]) => `<button type="button" data-pos="${v}" aria-pressed="${view.wirePos === v}">${l}</button>`).join("")}</div>
           <div class="seg" role="group" aria-label="Whose players">${[["both", "Both"], ["wire", "Wire"], ["mine", "Mine"]].map(([v, l]) => `<button type="button" data-show="${v}" aria-pressed="${view.wireShow === v}">${l}</button>`).join("")}</div>
@@ -297,6 +291,7 @@
           <div class="field"><label for="mm-${esc(ctx.id)}">Matchup scoring</label><select id="mm-${esc(ctx.id)}" class="source-select" data-matchupmode>
             ${[["lockin", "Lock-In (one game per slot)"], ["all", "Every game counts"]].map(([v, l]) => `<option value="${v}"${matchupMode() === v ? " selected" : ""}>${l}</option>`).join("")}</select></div></div>
           <p class="small muted">Lock-In is Sleeper's standard basketball format: each starting slot counts one game a week, the one you lock in (or its last game). Choose "Every game counts" only if your league adds up all of a player's games.</p>` },
+        { title: "Protected players", anchor: "protected-players", body: DH.protectedPlayersHtml(ctx, locked, mine, posChips) },
         ...(matchupMode() === "lockin" ? [{ title: "Lock-In matchups", note: "How the Matchup tab calls locks.", body: `<div class="pickers"><div class="field"><label for="lg-${esc(ctx.id)}">Lock strategy</label><select id="lg-${esc(ctx.id)}" class="source-select" data-lockgoal>
             ${[["win", "Win this week's matchup"], ["points", "Most points"]].map(([v, l]) => `<option value="${v}"${(opts().lockGoal === "points" ? "points" : "win") === v ? " selected" : ""}>${l}</option>`).join("")}</select></div></div>
           <p class="small muted">Win the matchup: when you're ahead, bank solid games; when you're behind, hold out for big ones. Most points: always the most expected points, whatever the opponent does.</p>
@@ -305,7 +300,6 @@
         { title: "Trades", note: "How trade ideas are judged.", body: `<div class="pickers"><div class="field"><label for="tv-${esc(ctx.id)}">Trade values</label>
             <select id="tv-${esc(ctx.id)}" class="source-select" data-tradevalues>${TRADE_VALUE_MODES.map(([v, l]) => `<option value="${v}"${opts().tradeValues === v ? " selected" : ""}>${l}</option>`).join("")}</select></div></div>
             <p class="small muted">${TRADE_VALUE_HELP}</p>${DH.knobsHtml(ctx, TRADE_KNOBS, opts())}` },
-        { title: "Locked players", note: "Never suggested as a drop, and never offered in a trade.", body: DH.lockedListHtml(locked, mine, posChips) },
       ])}
       ${DH.privateDecisionPanel?.(ctx, null) || ""}
       <div class="toolbar"><button type="button" class="more reset" data-reset>Reset settings to defaults</button><span class="muted small" data-r="settings-sum">${esc(settingsSummary())}</span></div></div>`;
@@ -319,11 +313,12 @@
         group: tradeGroup,
         brief: t => DH.nbaTradeBrief(t, result.info, { teams: result.positions[0].teams, marketSource: TRADE_MODE_NOTE[result.tradeMode] }),
       };
-      const cards = DH.tradeCards(ctx, result.trades, locked, result.info, fmt, result.positions[0].teams);
+      const cards = DH.tradeCards(result.trades, result.info, fmt, result.positions[0].teams);
       const tol = Math.round(Number(opts().tradeTolerance) * 100);
       return `<section class="section">
         <div class="section-head"><h2>Trade ideas</h2>
           <p>Ideas to review, not offers sent to Sleeper. The model screens for deals within ${tol}% of adjusted dynasty value. Check your league’s trade deadline before offering. <a href="#/${esc(ctx.id)}/settings">Adjust in Settings</a>.</p></div>
+        ${DH.protectedLink(ctx)}
         <div class="trades">${cards || `<div class="empty">No trade passes every test right now. Loosen trade fairness in <a href="#/${esc(ctx.id)}/settings">Settings</a> to see more.</div>`}</div>
       </section>`;
     }
@@ -390,6 +385,7 @@
 
     el.onchange = (e) => {
       const t = e.target;
+      if (t.matches("[data-protect-player]")) return DH.setPlayerProtection(ctx, t);
       if (t.matches("[data-team]")) return ctx.setTeam(t.value);
       if (t.matches("[data-lockgoal]")) { ctx.store.set("options", { ...(ctx.store.get("options", {}) || {}), lockGoal: t.value }); return ctx.rerender(); }
       if (t.matches("[data-matchupmode]")) { ctx.store.set("options", { ...(ctx.store.get("options", {}) || {}), matchupMode: t.value }); return ctx.rerender(); }
@@ -398,6 +394,7 @@
     };
     el.oninput = (e) => {
       const t = e.target;
+      if (t.matches("[data-protect-search]")) return DH.filterProtectedPlayers(ctx, t);
       if (t.matches("[data-knob]")) {
         ctx.store.set("options", { ...(ctx.store.get("options", {}) || {}), [t.dataset.knob]: Number(t.value) });
         return redrawAfterTuning();
@@ -407,13 +404,6 @@
     el.onclick = (e) => {
       const b = e.target.closest("button");
       if (!b || !el.contains(b)) return;
-      if (b.dataset.lock) {
-        const id = b.dataset.lock;
-        locked.has(id) ? locked.delete(id) : locked.add(id);
-        ctx.store.set("locked", [...locked]);
-        ctx.rerender();
-        return DH.refocus(`button[data-lock="${CSS.escape(id)}"]`);
-      }
       if (b.hasAttribute("data-reset")) { ctx.store.set("options", {}); return ctx.rerender(); }
       if (b.dataset.open) {
         view.open.has(b.dataset.open) ? view.open.delete(b.dataset.open) : view.open.add(b.dataset.open);

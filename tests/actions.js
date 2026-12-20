@@ -64,8 +64,13 @@ async function run() {
     const el = { innerHTML: "" };
     const data = { ...snap, players: sport === "nfl" ? env.SLEEPER_PLAYERS_NFL : env.SLEEPER_PLAYERS_NBA,
       league: { ...snap.league, status: "in_season" } };
+    const original = String(data.rosters[0].players[0]);
+    let storedProtection = [original];
     const o = { id: l.id, data, rosterId: data.rosters[0].roster_id, entry: l, tab: "today", source: "snapshot",
-      fetched: snap.fetched, store: { get: (k, v) => k === "options" ? { matchupMode: "all" } : v, set() {} },
+      fetched: snap.fetched, store: {
+        get: (k, v) => k === "locked" ? storedProtection : k === "options" ? { matchupMode: "all" } : v,
+        set: (k, value) => { assert.equal(k, "locked"); storedProtection = value; },
+      },
       rerender() {} };
     env.DH.sleeper = { get: async () => data.matchups.teams };
     // First render can show a loading state; render again after the mocked matchup read.
@@ -82,11 +87,35 @@ async function run() {
     assert.match(el.innerHTML, /data-r="players"/);
     assert.doesNotMatch(el.innerHTML, /What to do next/);
     assert.doesNotMatch(el.innerHTML, /undefined|NaN/);
+    assert.match(el.innerHTML, /Manage protected players/);
+    assert.doesNotMatch(el.innerHTML, /data-protect-player|data-lock=|Never dropped|Suggested drop \/ keep|Drop for \/ keep/);
+    env.DH.sports[sport].render({ ...o, tab: "moves" }, el);
+    assert.match(el.innerHTML, /Recommended moves/);
+    assert.doesNotMatch(el.innerHTML, /data-protect-player|data-lock=/);
+    env.DH.sports[sport].render({ ...o, tab: "trades" }, el);
+    assert.match(el.innerHTML, /Manage protected players/);
+    assert.doesNotMatch(el.innerHTML, /data-protect-player|data-lock=/);
     if (sport === "nba") {
-      env.DH.sports.nba.render({ ...o, tab: "trades" }, el);
       assert.match(el.innerHTML, /You give[\s\S]*You get[\s\S]*Why it helps you[\s\S]*See the numbers/);
       assert.doesNotMatch(el.innerHTML, /Fills their|Fair:|Your starters \+/);
     }
+    const settings = { ...o, tab: "settings" };
+    env.DH.sports[sport].render(settings, el);
+    assert.match(el.innerHTML, /<h2>Protected players<\/h2>/);
+    assert.match(el.innerHTML, new RegExp(`data-protect-player="${original}" checked`));
+    assert.match(el.innerHTML, /Find a rostered player/);
+    assert.match(el.innerHTML, /1 protected/);
+    const previousRefocus = env.DH.refocus;
+    env.DH.refocus = () => {};
+    env.CSS = { escape: String };
+    const input = { checked: false, dataset: { protectPlayer: original }, matches: q => q === "[data-protect-player]" };
+    el.onchange({ target: input });
+    assert.equal(storedProtection.length, 0);
+    input.checked = true;
+    el.onchange({ target: input });
+    assert.equal(storedProtection.join(","), original);
+    env.DH.refocus = previousRefocus;
+
   }
   // Exercise the same rendering entry point as the NFL Team and Matchup tabs:
   // live schedule + current Sleeper starters + a starter who is already locked.

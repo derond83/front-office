@@ -92,8 +92,8 @@
     if (h === "how") return { page: "how" };
     const sync = h.match(/^sync\/([A-Za-z0-9_-]+)$/);
     if (sync) return { page: "sync", key: sync[1] };
-    const [id, tab] = h.split("/");
-    if (id && /^\d+$/.test(id)) return { page: "league", id, tab };
+    const [id, tab, section] = h.split("/");
+    if (id && /^\d+$/.test(id)) return { page: "league", id, tab, section };
     return { page: "home" };
   }
 
@@ -122,7 +122,7 @@
   let current = 0; // bumps on every navigation, so late responses for an old page are ignored
   const extraPlayers = {}; // per sport: players fetched live because the bundled list lacked them
 
-  async function openLeague(entry, tab) {
+  async function openLeague(entry, tab, section) {
     const token = ++current;
     const sport = DH.sports[entry.sport];
     // Tabs that were renamed or merged: Players is now part of Team.
@@ -191,6 +191,10 @@
     ctx.fetched = base.fetched;
     pickTeam();
     draw();
+    if (tabId === "settings" && section === "protected") {
+      const panel = el.querySelector("#protected-players");
+      if (panel) { panel.focus({ preventScroll: true }); panel.scrollIntoView({ block: "start" }); }
+    }
 
     // Upgrade a snapshot to live data, and fill in any rostered player the bundled list lacks.
     const upgrade = async (d) => {
@@ -279,7 +283,7 @@
 
       <section class="section about">
         <div class="section-head"><h2>About your data</h2></div>
-        <p class="small muted">League data comes straight from Sleeper's public API to your browser. What the app saves: your Sleeper username and user ID, the leagues you added, your team in each, locked players and Settings choices. It's kept in this browser and, with sync on, in one copy on Cloudflare filed under a random sync key that only your devices know. No email, password or name is collected, and nothing is shared with other people. Turn sync off or delete the synced copy above at any time.</p>
+        <p class="small muted">League data comes straight from Sleeper's public API to your browser. What the app saves: your Sleeper username and user ID, the leagues you added, your team in each, protected players and Settings choices. It's kept in this browser and, with sync on, in one copy on Cloudflare filed under a random sync key that only your devices know. No email, password or name is collected, and nothing is shared with other people. Turn sync off or delete the synced copy above at any time.</p>
         <p class="small muted">App version ${esc(DH.version)}. A new version can take up to 10 minutes to show up after it's released; a hard refresh (Ctrl+Shift+R, or Cmd+Shift+R on a Mac) loads it right away.</p>
       </section>
     </div>`;
@@ -299,7 +303,7 @@
   function syncHtml() {
     const off = (() => { try { return !!localStorage.getItem("dhx.syncOff"); } catch (e) { return false; } })();
     const head = `<div class="section-head"><h2>Sync across devices</h2>
-      <p>Your leagues, team picks, locked players and Settings follow you to your phone, tablet or another browser. Open your sync link on the other device once; after that, changes on either one show up on the other.</p></div>`;
+      <p>Your leagues, team picks, protected players and Settings follow you to your phone, tablet or another browser. Open your sync link on the other device once; after that, changes on either one show up on the other.</p></div>`;
     const joinForm = `<form class="inline-form" data-join-form>
         <label class="field"><span>Have a sync link from another device?</span><input type="text" name="link" spellcheck="false" autocomplete="off" placeholder="Paste the sync link"></label>
         <button type="submit" class="more">Use it here</button></form><p class="form-msg" data-join-msg role="status"></p>`;
@@ -462,7 +466,7 @@
     const list = leagueList();
     if (r.page === "league") {
       const entry = findLeague(r.id);
-      if (entry) return openLeague(entry, r.tab);
+      if (entry) return openLeague(entry, r.tab, r.section);
       const moved = DH.store.get("moved", {})[r.id];
       if (moved && findLeague(moved)) { location.replace(`#/${moved}${r.tab ? "/" + r.tab : ""}`); return; }
       // Not in your list: offer to add it rather than failing silently.

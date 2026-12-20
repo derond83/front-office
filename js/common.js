@@ -532,7 +532,12 @@
     const upper = v => v.charAt(0).toUpperCase() + v.slice(1);
     const before = t.myDrop?.length ? `<p class="trade-release"><strong>Also release:</strong> ${names(t.myDrop)} to make room.</p>` : "";
     const appeal = relief.length ? `They get help at ${joined(relief)}${t.theirGain > 0 ? " and improve their starting lineup" : ""}.` : "The model doesn’t identify a specific need this fills.";
-    const headline = `<div class="trade-readout">${before}<p><strong>Why it helps you:</strong> ${benefit}</p>
+    const balance = t.balance;
+    const nowText = balance?.nowShare == null ? "" : balance.nowShare > 0.00001 ? "Current-season lineup estimate improves." :
+      balance.nowShare < -0.00001 ? "Current-season lineup estimate declines." : "Current-season lineup estimate is unchanged.";
+    const benefitText = balance && gain > 0 ? benefit.replace("starting lineup","dynasty starting lineup") : benefit;
+    const headline = `<div class="trade-readout">${before}<p><strong>Why it helps you:</strong> ${benefitText}${nowText?" "+nowText:""}</p>
+      ${balance && marketLoss ? '<p><strong>Why pay more:</strong> The estimated current lineup and dynasty starters both improve, at a limited market cost.</p>' : ""}
       ${watch.length ? `<p><strong>Trade-off:</strong> ${upper(watch.join("; "))}.</p>` : ""}
       ${compact ? "" : `<p><strong>Why they might say yes:</strong> ${appeal}</p>`}</div>`;
     if (compact) return headline;
@@ -542,9 +547,10 @@
     const ranks = (t.fills || []).filter(g => t.theirRanks?.[g] && teams).map(g =>
       `${tradeGroup(g)}: ${DH.fmt.ordinal(t.theirRanks[g])} of ${teams}`).join(", ");
     return headline + moveNumbers("Dynasty model values, not fantasy points. " + marketSource, [
-        ["Your starting lineup", `${signed(gain)}${checked ? ` (${checked})` : ""}`],
+        ["Your "+(balance?"dynasty ":"")+"starting lineup", `${signed(gain)}${checked ? ` (${checked})` : ""}`],
         ["Your lineup + first backups", signed(t.myGain)],
         ["Dynasty market value", signed(t.myMarketDelta)],
+        ...(balance ? [[balance.nowLabel+" lineup change",balance.nowShare==null?"Insufficient current data":`${balance.nowShare>=0?"+":"−"}${(Math.abs(balance.nowShare)*100).toFixed(1)}% (estimate, not win probability)`]] : []),
         ["Value to your roster", `${signed(t.myValue)} (surplus bench players count less)`],
         ["Their starting lineup", `${signed(t.theirGain)}${ranks ? ` · Before the trade: ${ranks}` : ""}`],
         ["Package gap", `${gap == null ? "Not estimated" : `About ${gap}% after adjustments`}${uneven && gap != null ? " (the best player gets extra weight in a 2-for-1)" : ""}`],
@@ -637,6 +643,8 @@
         ...(out.theirs.open ? [`${team} needs ${out.theirs.open} more active roster spot${out.theirs.open === 1 ? "" : "s"}.`] : []),
         ...(out.mine.open || out.theirs.open ? ["No drops included; lineup estimates are before any cuts."] : []),
         ...(out.unpriced ? ["Other assets are not priced or ownership-verified; only the player portion is evaluated."] : []),
+        ...(out.balance?.youthRisk ? ["Long-term risk: this package exchanges valuable young players for older players."] : []),
+        ...(out.balance && !out.balance.allowed ? [(out.mine.open?"Before any cuts, this":"This")+" would not meet your dynasty recommendation rules: "+out.balance.reason+"."] : []),
         ...(out.reserve.length ? ["Incoming IR/taxi players count as active here; check reserve eligibility."] : []),
         ...(out.protected.length ? [`You selected protected player${out.protected.length === 1 ? "" : "s"}: ${out.protected.map(id=>info[id].name).join(", ")}.`] : []),
         ...(both.some(id=>!model.metrics.some(m=>m.applies(id))) ? ["At least one player has no supported valuation."] : []),

@@ -27,8 +27,50 @@
     perPartner: 2,   // suggestions per trade partner
     perPlayer: 2,    // suggestions that offer the same player of yours
     max: 10,
+    maxMarketLoss: 0.05, // conservative initial limits; validate with historical decisions, not win claims
+    shallowLoss: 0.08,
+    meaningfulNow: 0.025, // relative improvement in the best currently available lineup
+    youngValueShare: 0.30,
+    veteranShare: 0.60,
+    youthPremium: 0.10,
     pool: 14,        // players per side considered (by value)
   };
+
+  // Age is a guardrail, not an extra blanket discount on already age-aware dynasty prices.
+  // A cheaper older player can be a good trade; paying full price with valuable youth requires
+  // stronger evidence. Sports supply development/veteran phases by position.
+  function horizonBalance(o, {give,get,drops=[],before,after,top=1,dynastyGain=0}, options={}) {
+    const cfg={...DEFAULTS,...options}, paid=give.concat(drops), payment=paid.reduce((s,id)=>s+o.value(id),0);
+    const received=get.reduce((s,id)=>s+o.value(id),0), marketDelta=received-payment;
+    const signedShare=payment>0 ? marketDelta/payment : 0;
+    const agesKnown=paid.concat(get).every(id=>!!o.phase(id));
+    const youth=paid.filter(id=>o.phase(id)==="young" && o.value(id)>=cfg.youngValueShare*top);
+    const veterans=get.filter(id=>o.phase(id)==="veteran");
+    const veteranWeight=received>0 ? veterans.reduce((s,id)=>s+o.value(id),0)/received : 0;
+    const youthRisk=youth.length>0 && veteranWeight>=cfg.veteranShare &&
+      (youth.length>=2 || Math.max(...get.map(o.value))<0.60*top);
+    const currentKnown=paid.concat(get).every(id=>Number.isFinite(o.current(id))) &&
+      before.filter(id=>o.value(id)>0 && Number.isFinite(o.current(id))).length >=
+      0.8*before.filter(id=>o.value(id)>0).length;
+    const nowBefore=o.nowStrength(before), nowAfter=o.nowStrength(after);
+    const nowGain=nowAfter-nowBefore;
+    const nowShare=currentKnown && nowBefore>0 && Number.isFinite(nowGain) ? nowGain/nowBefore : null;
+    const strongest=get.length===1 && give.length>=2 && o.value(get[0])>Math.max(...give.map(o.value));
+    const shallow=o.slots>0 && (o.capacity-o.slots)/o.slots<=1;
+    const lossCap=strongest && shallow ? cfg.shallowLoss : cfg.maxMarketLoss;
+    const futureGain=Number.isFinite(dynastyGain) && dynastyGain>1e-8;
+    let reason=null;
+    if (youthRisk && (!futureGain || signedShare < cfg.youthPremium)) reason="valuable youth for veterans without enough long-term return";
+    else if (marketDelta < -1e-8 && (!agesKnown || nowShare==null || nowShare<cfg.meaningfulNow ||
+      !futureGain || -signedShare>lossCap || (youth.length && veteranWeight>=cfg.veteranShare))) reason="market loss lacks a sufficient present and dynasty lineup upgrade";
+    else if (nowShare!=null && nowShare < -cfg.meaningfulNow && signedShare<cfg.minValueShare) reason="near-term lineup loss without a clear market gain";
+    else if (shallow && dynastyGain < -1e-8 && (nowShare==null || nowShare < cfg.meaningfulNow) &&
+      signedShare < cfg.minValueShare) reason="shallow-league dynasty starter loss without meaningful current or market gain";
+    else if (dynastyGain < -1e-8 && nowShare!=null && nowShare < -1e-8 &&
+      (shallow || signedShare<Math.max(0.20,cfg.minValueShare))) reason="both lineups weaken without exceptional future value";
+    return {allowed:!reason,reason,marketDelta,marketShare:signedShare,nowGain,nowShare,
+      nowLabel:o.nowLabel,youthRisk,youth,veterans,lossCap,dynastyGain,shallow,strongest};
+  }
 
   /**
    * opts:
@@ -141,7 +183,14 @@
         // With no starter gain, the value gain has to be clear, not day-to-day noise.
         const valueWin = myValue >= Math.max(cfg.minValueGain, cfg.minValueShare * raw(give));
         if (myGain <= 1e-9 && !valueWin) continue;
-        const myScore = myGain + cfg.valueWeight * myValue;
+        const dynastyGain = o.strength(mine.ids)-myStarterBase;
+        const balance = o.balance ? horizonBalance({...o.balance,value:o.value},
+          {give,get,drops:mine.dropped,before:o.me.active,after:mine.ids,top,dynastyGain},cfg) : null;
+        if(balance && !balance.allowed) continue;
+        // Reward actual market value and a separate current-strength estimate, not just the
+        // surplus-adjusted score. Convert relative current gain to the dynasty lineup scale.
+        const myScore = myGain + cfg.valueWeight * myValue + (balance ?
+          0.5*balance.marketDelta + 0.5*(balance.nowShare ?? 0)*myStarterBase : 0);
         if (myScore <= 0) continue;
         const theirScore = theirGain + cfg.valueWeight * theirValue;
 
@@ -149,7 +198,7 @@
         const diff = (a, b) => Object.keys(a).map((g) => [g, a[g] - (b[g] || 0)]).filter(([, d]) => Math.abs(d) > 1e-9);
         found.push({
           partner: partner.id, give, get,
-          myGain, myStarterGain: o.strength(mine.ids) - myStarterBase, theirGain, myValue,
+          myGain, myStarterGain: dynastyGain, theirGain, myValue, balance,
           myMarketDelta: raw(get) - raw(give) - raw(mine.dropped), theirValue, score: myScore + cfg.appeal * Math.max(0, theirScore),
           fairness: iGet / (eGive || 1), // > 1: you get more market value than you give (after any drop you'd make)
           fills,
@@ -222,11 +271,17 @@
       const a = eff(give), b = eff(get), gap = Math.abs(a-b)/Math.max(a,b);
       fairness = { gap, within: gap <= cfg.tolerance, favors: b > a ? "you" : a > b ? "them" : "neither" };
     }
-    return {give,get,mine,theirs,rows,fairness,unpriced:!!(other.give || other.get),protected:give.filter(o.protected),
+    const marketRow=rows.find(r=>r.market);
+    const balance=market && fairness && o.balance && marketRow?.mine
+      ? horizonBalance({...o.balance,value:id=>market.applies(id)?market.value(id)??0:0},
+          {give,get,before:mine.before,after:mine.after,top:Math.max(1,...o.me.all.concat(...o.partners.map(p=>p.all)).filter(market.applies).map(id=>market.value(id)||0)),
+            dynastyGain:marketRow.mine.delta},o.options)
+      : null;
+    return {give,get,mine,theirs,rows,fairness,balance,unpriced:!!(other.give || other.get),protected:give.filter(o.protected),
       reserve:give.filter(id => !o.me.active.includes(id)).concat(get.filter(id => !partner.active.includes(id)))};
   }
 
-  const api = { suggest, evaluate, DEFAULTS };
+  const api = { suggest, evaluate, horizonBalance, DEFAULTS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TradeEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

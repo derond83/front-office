@@ -579,27 +579,71 @@
 
     // Trade ideas, offense only: KeepTradeCut / Dynasty Daddy are trade markets; IDP has none.
     const offIds = (ids) => ids.filter((id) => info[id].domain === "off");
-    const offLimit = (t) => Math.max(offIds(t.active).length, maxActive - cfg.idpSpots);
-    const offStrength = (ids) => OFFENSE.reduce((s, g) => s + strength(ids, g), 0);
+    // Trade lineup comparisons use exact assignments and pure dynasty values, independent
+    // of the win-now settings used for waivers. This also prevents double counting flex.
+    const offLimit = t => Math.max(0,maxActive-(t.active.length-offIds(t.active).length));
+    const dynasty = id => info[id].dynasty > 0 ? info[id].dynasty : null;
+    const redraft = id => info[id].unavailable ? 0 : info[id].redraft > 0 ? info[id].redraft : null;
+    const offModel = value => Object.fromEntries(teams.flatMap(t=>offIds(t.all)).map(id=>[id,{...info[id],norm:value(id) ?? 0}]));
+    const market = offModel(dynasty), current = offModel(redraft);
+    const legal = (ids,model,slots) => {
+      // Maximum-weight matching by descending value with augmenting paths (slot eligibility
+      // is a transversal matroid). Same exact optimum as bestLineup, fast enough for search.
+      const seated=Array(slots.length).fill(null);
+      const place=(id,seen)=>{
+        for(let i=0;i<slots.length;i++){
+          if(seen.has(i)||!slotFits(model[id].groups,slots[i]))continue;
+          seen.add(i);
+          if(seated[i]==null||place(seated[i],seen)){seated[i]=id;return true;}
+        }
+        return false;
+      };
+      for(const id of ids.filter(id=>model[id]?.norm>0).sort((a,b)=>model[b].norm-model[a].norm))place(id,new Set());
+      const assign=Object.fromEntries(seated.flatMap((id,i)=>id==null?[]:[[id,i]]));
+      return {assign,total:Object.keys(assign).reduce((s,id)=>s+model[id].norm,0)};
+    };
+    const cache = new Map(), nowCache = new Map();
+    const offProfile = ids => {
+      const key=ids.slice().sort().join(",");
+      if(cache.has(key)) return cache.get(key);
+      const lu=legal(ids,market,offSlots),groups=Object.fromEntries(OFFENSE.map(g=>[g,0]));
+      for(const [id,index] of Object.entries(lu.assign)){
+        const g=info[id].groups.find(g=>SLOT_ELIGIBLE[offSlots[index]]?.includes(g));
+        if(g)groups[g]+=market[id].norm;
+      }
+      const backups=legal(ids.filter(id=>!(id in lu.assign)),market,OFFENSE.filter(g=>startersPer[g]>0)).total;
+      const p={total:lu.total,groups,backups};cache.set(key,p);return p;
+    };
+    const nowStrength = ids => {
+      const key=ids.slice().sort().join(",");
+      if(!nowCache.has(key)) nowCache.set(key,legal(ids,current,offSlots).total);
+      return nowCache.get(key);
+    };
+    const phase=id=>{
+      const p=info[id],age=p.age;
+      if(!Number.isFinite(age)||age<=0) return null;
+      const cuts={QB:[25,33],RB:[23,27],WR:[25,29],TE:[25,30]}[p.groups[0]];
+      return !cuts ? null : age<=cuts[0]?"young":age>=cuts[1]?"veteran":"prime";
+    };
+    const balance={nowLabel:"Available redraft value",current:redraft,nowStrength,phase,capacity:offLimit(me),slots:offSlots.length};
     const trades = Trades && cfg.trades !== false ? Trades.suggest({
       me: { id: me.roster.roster_id, active: offIds(me.active), limit: offLimit(me) },
-      partners: teams.filter((t) => t !== me).map((t) => ({ id: t.roster.roster_id, active: offIds(t.active), limit: Math.max(offIds(t.active).length, maxActive - idpCount(t.active)) })),
+      partners: teams.filter((t) => t !== me).map((t) => ({ id: t.roster.roster_id, active: offIds(t.active), limit: offLimit(t) })),
       value: (id) => info[id].dynasty ?? 0,
-      strength: offStrength,
-      groupStrength: (ids) => Object.fromEntries(OFFENSE.map((g) => [g, strength(ids, g)])),
+      strength: ids=>offProfile(ids).total,
+      groupStrength: ids=>offProfile(ids).groups,
+      backupStrength:ids=>offProfile(ids).backups,
       needs: needsFor,
       groupsOf: (id) => info[id].groups,
       tradeable: (id) => info[id].dynasty > 0 && !info[id].unavailable,
       offerable: (id) => !locked.has(id),
       targets: Object.fromEntries(OFFENSE.map((g) => [g, target(g)])),
-      starters: Object.fromEntries(OFFENSE.map((g) => [g, startersPer[g]])),
+      starters: Object.fromEntries(OFFENSE.map((g) => [g, startersPer[g]])), balance,
       options: { tolerance: Number(cfg.tradeTolerance), minValueShare: Number(cfg.tradeMinValue), minValueGain: 400 },
     }) : [];
     const tradeAnalyzer = cfg.trades === false ? null : (() => {
       const team = t => ({id:t.roster.roster_id, all:t.all, active:t.active, limit:maxActive});
       const offense = id => info[id].domain === "off", defense = id => info[id].domain === "idp";
-      const dynasty = id => info[id].dynasty > 0 ? info[id].dynasty : null;
-      const redraft = id => info[id].unavailable ? 0 : info[id].redraft > 0 ? info[id].redraft : null;
       const idp = id => info[id].unavailable ? 0 : Number.isFinite(info[id].ppg) ? Math.max(0,info[id].ppg) : null;
       const metric = (key,label,unit,applies,value,slots,market=false) => {
         const modeled = Object.fromEntries(teams.flatMap(t => t.all).filter(applies).map(id =>
@@ -612,7 +656,7 @@
       ];
       if (hasIdp) metrics.push(metric("idp","Available IDP recent production","FP/G",defense,idp,idpSlots));
       return {me:team(me),partners:teams.filter(t => t !== me).map(team),protected:id => locked.has(id),
-        options:{tolerance:Number(cfg.tradeTolerance)},metrics};
+        balance,options:{tolerance:Number(cfg.tradeTolerance),minValueShare:Number(cfg.tradeMinValue)},metrics};
     })();
     const groupRank = (id, g) => leagueG[g].sorted.filter((v) => v > strength(teams.find((t) => t.roster.roster_id === id).active, g) + 1e-9).length + 1;
     for (const t of trades) t.theirRanks = Object.fromEntries(t.fills.map((g) => [g, groupRank(t.partner, g)]));

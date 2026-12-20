@@ -395,6 +395,17 @@
       marketCache.set(key, out);
       return out;
     }
+    const nowValue = id => UNAVAILABLE.has(info[id].injury) ? 0 : Number.isFinite(info[id].fpg) && info[id].gp>=5 ? Math.max(0,info[id].fpg) : null;
+    const now = Object.fromEntries(Object.keys(info).map(id=>[id,{...info[id],value:nowValue(id) ?? 0}]));
+    const nowCache = new Map();
+    const nowStrength = ids => {
+      const key=ids.slice().sort().join(",");
+      if(!nowCache.has(key)) nowCache.set(key,marketLineup(ids,now,slots).total);
+      return nowCache.get(key);
+    };
+    const phase = id => !Number.isFinite(info[id].age) || info[id].age<=0 ? null :
+      info[id].age<=25 ? "young" : info[id].age>=29 ? "veteran" : "prime";
+    const balance = {nowLabel:"Available-player FP/G",current:nowValue,nowStrength,phase,capacity:maxActive,slots:slots.length};
     const trades = Trades && cfg.trades !== false ? Trades.suggest({
       me: { id: me.roster.roster_id, active: me.active, limit: maxActive },
       partners: teams.filter((t) => t !== me).map((t) => ({ id: t.roster.roster_id, active: t.active, limit: maxActive })),
@@ -407,7 +418,7 @@
       tradeable: (id) => info[id].tradeValue > 0 && !UNAVAILABLE.has(info[id].injury),
       offerable: (id) => !locked.has(String(id)),
       targets: Object.fromEntries(GROUPS.map((g) => [g, starters[g] * 2])),
-      starters,
+      starters, balance,
       options: { tolerance: Number(cfg.tradeTolerance), minValueShare: Number(cfg.tradeMinValue), minValueGain: 400 },
     }) : [];
     for (const t of trades) {
@@ -417,11 +428,8 @@
 
     const tradeAnalyzer = cfg.trades === false ? null : (() => {
       const team = t => ({id:t.roster.roster_id, all:t.all, active:t.active, limit:maxActive});
-      const available = id => !UNAVAILABLE.has(info[id].injury);
-      const nowValue = id => !available(id) ? 0 : Number.isFinite(info[id].fpg) ? Math.max(0,info[id].fpg) : null;
-      const now = Object.fromEntries(Object.keys(info).map(id => [id,{...info[id],value:nowValue(id) ?? 0}]));
       return { me:team(me), partners:teams.filter(t => t !== me).map(team),
-        protected:id => locked.has(id), options:{tolerance:Number(cfg.tradeTolerance)}, metrics:[
+        protected:id => locked.has(id), balance, options:{tolerance:Number(cfg.tradeTolerance),minValueShare:Number(cfg.tradeMinValue)}, metrics:[
           {key:"market", label:"Dynasty value", unit:"value", market:true, applies:()=>true,
             value:id => info[id].tradeValue > 0 ? info[id].tradeValue : null, lineup:ids => marketLineup(ids,market,slots)},
           {key:"now", label:"Available-player production", unit:"FP/G", applies:()=>true, value:nowValue,

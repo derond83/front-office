@@ -437,7 +437,7 @@
   DH.actionFacts = (rows) => `<dl class="action-facts">${rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 
   /** A short action view for the team already selected in this league. Advice only. */
-  DH.actionsHtml = function (ctx, { lineup, lineupTitle = "Start / sit", lineupLink = "Open full matchup", moves, trades, info, draft, inSeason, formatTrade }) {
+  DH.actionsHtml = function (ctx, { lineup, lineupTitle = "Start / sit", lineupLink = "Open full matchup", moves, trades, info, draft, inSeason, formatTrade, tradeBrief }) {
     if (ctx.teamGuessed) return `<section class="section next-actions"><h2>What to do next</h2>
       <p><a href="#/${encodeURIComponent(ctx.id)}/settings">Choose your team</a> to see moves for your roster.</p></section>`;
     const href = (tab) => `#/${encodeURIComponent(ctx.id)}/${tab}`;
@@ -456,7 +456,7 @@
         ["Dynasty impact", move.kind === "balance" ? "Addresses a depth need; review the value of what you drop." : "Ranked by dynasty value and roster fit; no weekly gain estimate."],
       ])}` : "<p>No add/drop clears your current upgrade rules.</p>";
     const tradeBody = trade ? `<p>Offer <strong>${names(trade.give)}</strong> for <strong>${names(trade.get)}</strong> to ${esc(DH.teamName(ctx.data, trade.partner))}.</p>
-      ${DH.actionFacts([
+      ${tradeBrief ? tradeBrief(trade) : DH.actionFacts([
         ["Starters", Number.isFinite(tradeStarter) ? `Modeled starter value ${signed(tradeStarter)}; not weekly fantasy points.` : "Not estimated."],
         ["Dynasty market", Number.isFinite(marketDelta) ? `Market value ${signed(marketDelta)}${marketDelta < 0 ? " (value given up)" : ""}.`
           : Number.isFinite(trade.myValue) ? `Adjusted trade value ${signed(trade.myValue)}; raw market change unavailable.` : "Not available."],
@@ -506,15 +506,15 @@
       const drops = [];
       if (t.myDrop.length) drops.push(`You'd release ${t.myDrop.map((id) => esc(info[id].name)).join(", ")} to make room.`);
       if (t.theirDrop.length) drops.push(`They'd release ${t.theirDrop.map((id) => esc(info[id].name)).join(", ")} to make room.`);
-      return `<article class="trade">
+      return `<article class="trade${fmt.brief ? " trade-plain" : ""}">
         <header><span class="step">${i + 1}</span><span>Trade with <strong>${esc(fmt.partner(t.partner))}</strong></span></header>
         <div class="trade-sides">
           <div class="tside"><span class="verb drop">You give</span><ul>${side(t.give, true)}</ul></div>
           <div class="arrow" aria-hidden="true">⇄</div>
           <div class="tside"><span class="verb add">You get</span><ul>${side(t.get, false)}</ul></div>
         </div>
-        <div class="why">${why.join("")}</div>
-        ${drops.length ? `<p class="small muted">${drops.join(" ")}</p>` : ""}
+        ${fmt.brief ? fmt.brief(t) : `<div class="why">${why.join("")}</div>
+        ${drops.length ? `<p class="small muted">${drops.join(" ")}</p>` : ""}`}
       </article>`;
     }).join("");
   };

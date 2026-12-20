@@ -38,6 +38,26 @@ async function run() {
   assert.match(guessed, /Choose your team/);
   assert.doesNotMatch(guessed, /Add \/ drop/);
 
+  // The user's example: roster-fit value and starter value are not interchangeable.
+  const nbaTrade = { give: ["a", "c"], get: ["b"], partner: 2, fills: ["C"], myStarterGain: 530, myGain: 625,
+    myMarketDelta: -22, myValue: 212, fairness: 0.9, theirGain: 190, theirRanks: { C: 10 },
+    myChanges: [["G", 1145], ["UTIL", -615]], shape: [
+      { group: "F", before: 12, after: 10, target: 6 }, { group: "C", before: 6, after: 5, target: 4 },
+    ], myDrop: ["r"], theirDrop: [] };
+  const nbaInfo = { a: { name: "Your <First>" }, b: { name: "Their Guard" }, c: { name: "Your Center" }, r: { name: "<Release>" } };
+  const brief = (t, compact) => env.DH.nbaTradeBrief(t, nbaInfo, { compact, teams: 10 });
+  const fullTrade = brief(nbaTrade, false);
+  const topTrade = fullTrade.split("<details")[0];
+  for (const label of ["biggest upgrade at guard", "10 forwards left", "5 centers left", "give up some dynasty market value",
+    "help at center", "Also release", "&lt;Release&gt;"]) assert.ok(topTrade.includes(label), label);
+  assert.doesNotMatch(topTrade, /625|1,145|Fair:|Value \+212|<Release>/);
+  assert.match(fullTrade, /See the numbers[\s\S]*Your lineup \+ first backups[\s\S]*\+625/);
+  assert.match(fullTrade, /Dynasty market value[\s\S]*−22[\s\S]*Value to your roster[\s\S]*\+212/);
+  assert.match(fullTrade, /center: 10th of 10[\s\S]*About 10%/);
+  assert.match(fullTrade, /utility −615/);
+  assert.doesNotMatch(brief(nbaTrade, true), /See the numbers|10th of 10|\+625/);
+  assert.match(brief({ ...nbaTrade, myStarterGain: -1 }, true), /weakens your starting lineup/);
+
   for (const l of env.HOME_LEAGUES) {
     load(`data/leagues/${l.id}.js`);
     const snap = env.LEAGUE_SNAPSHOTS[l.id], sport = l.sport;
@@ -62,6 +82,11 @@ async function run() {
     assert.match(el.innerHTML, /data-r="players"/);
     assert.doesNotMatch(el.innerHTML, /What to do next/);
     assert.doesNotMatch(el.innerHTML, /undefined|NaN/);
+    if (sport === "nba") {
+      env.DH.sports.nba.render({ ...o, tab: "trades" }, el);
+      assert.match(el.innerHTML, /You give[\s\S]*You get[\s\S]*Why it helps you[\s\S]*See the numbers/);
+      assert.doesNotMatch(el.innerHTML, /Fills their|Fair:|Your starters \+/);
+    }
   }
   // Exercise the same rendering entry point as the NFL Team and Matchup tabs:
   // live schedule + current Sleeper starters + a starter who is already locked.

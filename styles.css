@@ -531,3 +531,23 @@ details.fold[open] > summary { margin-bottom: 4px; }
 .private-decision-log summary { cursor: pointer; }
 .private-decision-log button { margin-inline-end: .7rem; min-height: 2.75rem; }
 .private-decision-log [role="status"] { margin-block: .25rem; }
+
+
+/* NBA Lock-In: plain-language plan first; projections and slot tables are optional. */
+@media (min-width: 821px) { .action-grid:has(.nba-next) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.action-card:has(.nba-next) { grid-column: 1 / -1; }
+.nba-next { width: 100%; display: grid; gap: .8rem; min-width: 0; }
+.nba-next h2, .nba-next h3, .nba-next p { margin: 0; }
+.nba-posted { display: flex; align-items: baseline; flex-wrap: wrap; gap: .2rem .85rem; padding: .6rem .75rem; background: var(--bg); border: 1px solid var(--line); border-radius: .5rem; }
+.nba-posted span { color: var(--muted); font-size: .85rem; }
+.nba-posted strong { overflow-wrap: anywhere; }
+.nba-phase { display: grid; gap: .4rem; }
+.nba-phase h3 { font-size: 1rem; }
+.nba-phase ul, .nba-hold { margin: 0; padding-left: 1.2rem; display: grid; gap: .5rem; }
+.nba-phase li > span, .nba-hold li > span { display: block; color: var(--muted); }
+.nba-phase p { color: var(--muted); }
+.nba-check-first { padding: .65rem .8rem; border: 1px solid var(--line); border-inline-start-width: 4px; border-radius: .45rem; background: var(--warn-bg, var(--bg)); }
+.nba-next details p { margin-block: .5rem; }
+.nba-next summary, .nba-next button { min-height: 44px; }
+.nba-lock-status li { margin-block: .4rem; }
+@media (max-width: 480px) { .nba-posted strong { flex-basis: 100%; } }

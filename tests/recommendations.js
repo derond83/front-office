@@ -69,6 +69,33 @@ assert.equal(injured.today.startNow.length, 0, "do not recommend a confirmed out
   assert.deepEqual(result.uncertain.map(x => x.pid), ["b","c","d"]);
 }
 
+// A flexible leader must not crowd a specialist out of the simulated lineup.
+{
+  const end = "2026-12-20";
+  const first = "2026-12-19";
+  const future = n => ({ date: end, state: "upcoming", proj: n });
+  const constant = (n, position) => ({ position, slot: null, hist: Array(10).fill(n), games: [future(n)] });
+  const players = { dual: constant(60, ["G","F"]), guard: constant(50, ["G"]), wing: constant(10, ["F"]) };
+  const n = LockIn.plan({ slots: ["G","F"], players, fits: (id, sl) => players[id].position.includes(sl),
+    today: end, goal: "points", cfg: { runs: 10000 } });
+  assert.deepEqual(n.today.lineup, { 0: "guard", 1: "dual" });
+  // Exact expectation for the chosen 60 and 50 point games with 95% participation.
+  assert.ok(Math.abs(n.projected.total - 104.5) < .5, n.projected.total + " vs 104.5 expected");
+  const done = pts => ({ date: first, state: "done", pts, lineupEligible: true });
+  const picks = { util: { slot: 1, hist: [], games: [done(55)] },
+    guard: { slot: 0, hist: [], games: [done(40)] }, wing: constant(5, ["F"]) };
+  const b = LockIn.plan({ slots: ["G","UTIL"], players: picks, fits: (id, sl) => id !== "wing" || sl === "UTIL", today: end });
+  assert.deepEqual(b.decisions.map(x => [x.pid, x.slot, x.lockSlot, x.moveFrom]), [["util",1,1,null],["guard",0,0,null]]);
+  assert.equal(b.projected.total, 95);
+  const solo = LockIn.plan({ slots: ["G"], players: { guard: { slot: 0, hist: [], games: [done(42)] } },
+    fits: () => true, today: end });
+  assert.equal(solo.decisions[0].target, 42, "passing without a replacement does not erase the posted score");
+  const injuredFinal = LockIn.plan({ slots: ["G"], players: { guard: { slot: 0, injury: "Out", hist: [], games: [
+    { ...done(42), lineupEligible: false }, { ...future(50), state: "done", pts: 0, dnp: true },
+  ] } }, fits: () => true, today: end });
+  assert.equal(injuredFinal.projected.total, 0, "final game DNP does not restore earlier points");
+}
+
 const box = vm.createContext({ console });
 box.window = box; box.TradeEngine = { suggest: o => { box.trade = o; return []; } };
 for (const f of ["js/draft.js", "nba/analysis.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, "..", f), "utf8"), box);

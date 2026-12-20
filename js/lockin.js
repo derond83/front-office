@@ -153,13 +153,19 @@
         const open = open0.slice(), gone = removed0.slice();
         const cand = ids.map((id, p) => (info[id].candidate && !gone[p] && id !== v.drop ? info[id].candidate.pts : null));
         const k = new Array(P).fill(0);
-        // Each open slot's last game: [player, points]. Starters who already played hold theirs.
-        const last = new Array(S).fill(null);
-        for (let p = 0; p < P; p++) if (cand[p] != null && info[ids[p]].slot != null && open[info[ids[p]].slot]) last[info[ids[p]].slot] = [p, cand[p]];
+        // Passing on a lock isn't benching the player. The posted score remains
+        // eligible as a fallback in the same slot until replaced by a later game or starter.
+        let last = new Array(S).fill(null);
+        for (let p = 0; p < P; p++) {
+          const score = info[ids[p]].candidate?.pts, slot = info[ids[p]].slot;
+          if (!gone[p] && score != null && slot != null && open[slot]) last[slot] = [p, score];
+        }
         let total = 0;
         const lockInto = (p) => {
-          for (const i of narrowFirst) if (open[i] && fitsIx[p][i]) { open[i] = false; gone[p] = true; for (let s = 0; s < S; s++) if (last[s] && last[s][0] === p) last[s] = null; return i; }
-          return -1;
+          const i = last.findIndex((row, j) => open[j] && row?.[0] === p && fitsIx[p][j]);
+          if (i < 0) return -1;
+          open[i] = false; gone[p] = true; last[i] = null;
+          return i;
         };
         for (let d = 0; d < days.length; d++) {
           // Morning: lock anything that beats what his own remaining games are worth (or his last game).
@@ -174,23 +180,41 @@
           const playing = [];
           for (let p = 0; p < P; p++) if (!gone[p] && info[ids[p]].play > 0 && gameOn[p][d] >= 0) playing.push(p);
           playing.sort((a, b) => (b === tIx && d === 0) - (a === tIx && d === 0) || info[ids[b]].means[gameOn[b][d]] - info[ids[a]].means[gameOn[a][d]]);
-          const used = new Array(S).fill(false);
+          // Visit players in descending value and use augmenting paths to place each
+          // into an eligible slot, without dropping a higher-valued player already seated.
+          // Flex players can move to another eligible position to make room for specialists.
+          const assigned = new Array(S).fill(-1);
+          const place = (p, seen) => {
+            for (const i of narrowFirst) {
+              if (!open[i] || !fitsIx[p][i] || seen[i]) continue;
+              seen[i] = true;
+              if (assigned[i] === -1 || place(assigned[i], seen)) { assigned[i] = p; return true; }
+            }
+            return false;
+          };
           for (const p of playing) {
-            const g = gameOn[p][d];
-            let seat = -1;
-            for (const i of narrowFirst) if (open[i] && !used[i] && fitsIx[p][i]) { seat = i; break; }
-            const x = draws[r][p][g];
-            k[p] = g + 1;
-            if (seat < 0) { cand[p] = null; continue; }
-            used[seat] = true;
-            for (let s = 0; s < S; s++) if (last[s] && last[s][0] === p) last[s] = null;
-            last[seat] = [p, x];
-            cand[p] = x;
+            k[p] = gameOn[p][d] + 1;
+            if (!place(p, new Array(S).fill(false))) cand[p] = null;
+          }
+          const seated = new Set(assigned.filter(p => p >= 0));
+          const prior = last;
+          last = prior.map((row, i) => {
+            if (!row || !open[i]) return null;
+            // A scored player who was displaced cannot be “locked” from the bench later.
+            if (assigned[i] !== -1 || seated.has(row[0])) { cand[row[0]] = null; return null; }
+            return row;
+          });
+          for (let i = 0; i < S; i++) {
+            const p = assigned[i];
+            if (p === -1) continue;
+            const x = draws[r][p][gameOn[p][d]];
+            last[i] = [p, x]; cand[p] = x;
             if (d === 0 && p === tIx) {
-              if (v.tonight.mode === "lock") { open[seat] = false; gone[p] = true; last[seat] = null; cand[p] = null; }
-              else cand[p] = null; // passes on tonight's game (it still counts if it turns out to be his last in the slot)
+              if (v.tonight.mode === "lock") { open[i] = false; gone[p] = true; last[i] = null; }
+              cand[p] = null;
             }
           }
+
         }
         // End of the week: each open slot counts its player's final game.
         for (let s = 0; s < S; s++) if (open[s] && last[s]) total += last[s][1];
@@ -239,28 +263,33 @@
       if (from != null && ok(from)) {
         // Only out of the catch-all slot (UTIL): moving between positions just adds clicks.
         const catchAll = flex[from] === Math.max(...flex);
-        const better = !catchAll ? undefined : narrowFirst.find((i) => ok(i) && flex[i] < flex[from] && o.slots[i] !== o.slots[from] && (!occupant[i] || o.fits(occupant[i], o.slots[from])));
+        const better = !catchAll ? undefined : narrowFirst.find((i) => ok(i) && flex[i] < flex[from] && o.slots[i] !== o.slots[from] && !occupant[i]);
         return better != null ? better : from;
       }
-      const twin = from != null ? narrowFirst.find((i) => ok(i) && o.slots[i] === o.slots[from]) : undefined;
-      return twin != null ? twin : narrowFirst.find(ok) ?? from;
+      return from;
     }
 
     // ---- Lock decisions: starters in an open slot with a finished game still lockable.
-    const decisions = [];
-    for (const id of pool) {
+    const decisions = [], forced = {};
+    let forcedPtsNow = 0;
+    // Evaluate later locks conditionally on the earlier recommendations in this same plan.
+    for (const id of pool.slice().sort((a, b) => (info[b].candidate?.pts ?? -Infinity) - (info[a].candidate?.pts ?? -Infinity))) {
       const p = info[id], c = p.candidate;
       if (!c || p.slot == null || !openIdx.includes(p.slot)) continue;
       const x = c.pts;
       const beatHist = p.hist.filter((v) => v > x).length;
-      const lockSlot = lockSlotFor(id, new Set());
+      const lockSlot = lockSlotFor(id, new Set(Object.keys(forced).map(Number)));
       const base = { pid: id, slot: p.slot, lockSlot, game: c, x, hold: p.hold, left: p.upcoming.length, beatHist, nHist: p.hist.length };
       // No games left: his score counts if he stays, but the slot may be worth more to someone who still plays.
       const pBeat = p.hold == null ? 0 : beatChance(p.dists, x);
-      const target = targetFor(simulate({ drop: id }), simulate({ lockNow: { pid: id, slot: lockSlot } }), lockedPts);
+      const target = targetFor(simulate({ forced, drop: id }),
+        simulate({ forced, lockNow: { pid: id, slot: lockSlot } }), lockedPts + forcedPtsNow);
       const own = p.hold == null || x >= p.hold ? "lock" : "hold";
       const rec = x >= target - cushion ? "lock" : "hold";
       const close = rec === "lock" && x < target;
+      base.moveFrom = lockSlot !== p.slot ? p.slot : null;
+      base.swapWith = null; // Never infer a safe chained swap through an occupied starter.
+      if (rec === "lock") { forced[lockSlot] = id; forcedPtsNow += x; }
       if (p.hold == null) {
         const instead = rec === "hold" ? pool.filter((q) => q !== id && info[q].upcoming.length && o.fits(q, o.slots[p.slot]))
           .sort((a2, b2) => (info[b2].hold || 0) - (info[a2].hold || 0))[0] || null : null;
@@ -274,23 +303,9 @@
       decisions.push({ ...base, rec, own, pBeat, target, close, why: close ? "cushion" : rec === own ? "odds" : "slots", instead });
     }
     decisions.sort((a, b) => (a.rec === b.rec ? b.x - a.x : a.rec === "lock" ? -1 : 1));
-    // Two locks can't share a slot: settle them biggest score first.
-    {
-      const taken = new Set();
-      for (const d of decisions.filter((x) => x.rec === "lock")) {
-        if (taken.has(d.lockSlot)) d.lockSlot = lockSlotFor(d.pid, taken);
-        d.moveFrom = d.lockSlot !== d.slot ? d.slot : null;
-        d.swapWith = d.moveFrom != null ? occupant[d.lockSlot] || null : null;
-        taken.add(d.lockSlot);
-      }
-    }
-
-    // ---- Today's lineup. Slots you're about to lock (per the calls above) aren't open for today.
-    const lockingNow = new Map(decisions.filter((d) => d.rec === "lock").map((d) => [d.lockSlot, d.pid]));
-    const forced = Object.fromEntries(lockingNow);
-    const forcedPtsNow = decisions.filter((d) => d.rec === "lock").reduce((s, d) => s + d.x, 0);
-    const openToday = openIdx.filter((i) => !lockingNow.has(i));
-    const lockingIds = new Set(lockingNow.values());
+    // Today's lineup excludes slots recommended for locking in the same ordered plan.
+    const openToday = openIdx.filter(i => !(i in forced));
+    const lockingIds = new Set(Object.values(forced));
     // Each of tonight's players: the score that would make locking tonight's game worth it, and what having
     // tonight's game is worth (its expected points above that target).
     const tonight = {};
@@ -318,7 +333,7 @@
     }
 
     // ---- Projected final: locked points, today's locks, and the simulated rest of the week.
-    const forcedPts = decisions.filter((d) => d.rec === "lock").reduce((s, d) => s + d.x, 0);
+    const forcedPts = forcedPtsNow;
     const restOfWeek = simulate({ forced });
     // A rough value per player for display: his lockable score or what holding is worth, whichever is more.
     for (const id of pool) {

@@ -169,14 +169,19 @@ async function run() {
   // Same user flow with a score to bank and a bench player to start.
   const day = new Date(today + "T12:00:00Z"), yesterday = new Date(+day - 86_400_000).toISOString().slice(0, 10);
   const tomorrow = new Date(+day + 86_400_000).toISOString().slice(0, 10);
+  const earlier = new Date(+day - 2 * 86_400_000).toISOString().slice(0, 10);
   const lockId = "401", startId = "402", benchId = "403", rosterId = 1;
   const planSchedule = [
+    { game_id: "earlier", week: gameWeek, date: earlier, status: "complete", home: { team: "AAA" }, away: { team: "XXX" } },
     { game_id: "past", week: gameWeek, date: yesterday, status: "complete", home: { team: "AAA" }, away: { team: "XXX" } },
     { game_id: "next", week: gameWeek, date: tomorrow, status: "pre_game", home: { team: "AAA" }, away: { team: "XXX" } },
     { game_id: "now", week: gameWeek, date: today, status: "pre_game", home: { team: "BBB" }, away: { team: "XXX" } },
   ];
   env.fetch = async url => ({ ok: true, json: async () => url.includes("/schedule/") ? planSchedule
-    : url.includes("/stats/") ? [{ player_id: lockId, game_id: "past", date: yesterday, stats: { gp: 1, pts: 110 } }] : [] });
+    : url.includes("/stats/") ? [
+      { player_id: lockId, game_id: "earlier", date: earlier, stats: { gp: 1, pts: 56.5 } },
+      { player_id: lockId, game_id: "past", date: yesterday, stats: { gp: 1, pts: 110 } },
+    ] : [] });
   env.DH.sleeper = { get: async () => [{ roster_id: rosterId, starters: [lockId, benchId], starters_points: [110, 0], points: 110 }] };
   let nbaSaved = null;
   const planCtx = { ...lockCtx, id: "789", rosterId, tab: "matchup",
@@ -200,11 +205,15 @@ async function run() {
   assert.match(scoreGrid, /data-gid="past"/);
   assert.match(scoreGrid, /Today: 1 to lock · 1 lineup change/);
   assert.match(scoreGrid, /Record Sleeper lock for &lt;Lock player&gt;/);
-  nbaSaved = { season: 2099, week: gameWeek, slots: { 0: { pid: lockId, pts: 110, gid: "past", date: yesterday } } };
+  nbaSaved = { season: 2099, week: gameWeek, slots: { 0: { pid: lockId, pts: 56.5, gid: "earlier", date: earlier } } };
   const after = drawPlan(true);
   assert.doesNotMatch(after, /If still open: Lock|Lock finished scores first/);
   assert.match(after, /Start Start player in UTIL[\s\S]*Bench Bench player/);
-  assert.match(drawPlan(), /Today: 0 to lock · 1 lineup change/);
+  const recordedGrid = drawPlan();
+  assert.match(recordedGrid, /Today: 0 to lock · 1 lineup change/);
+  assert.match(recordedGrid, /data-gid="earlier" aria-pressed="true"/);
+  assert.match(recordedGrid, /56.5 locked/);
+  assert.doesNotMatch(after + recordedGrid, /Recorded points differ|Front Office is using your recorded games/);
   const later = Date.now() + 6 * 60_000;
   env.Date = class extends Date { static now() { return later; } };
   env.fetch = async () => { throw new Error("Offline during refresh"); };

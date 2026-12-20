@@ -491,35 +491,29 @@
 
   function lockEvidence(starters, points, gamesOf, marked = {}) {
     const inferred = detectLocks(starters, points, gamesOf);
-    const locks = { ...inferred }, uncertain = [], conflicts = [];
+    const locks = {}, uncertain = [];
     starters.forEach((id, i) => {
       if (!id) return;
       const games = gamesOf(id) || [];
       const pts = points[i], local = marked[i];
-      const matching = games.filter(g => g.state === "done" && !g.dnp && Number.isFinite(g.pts) &&
-        Number.isFinite(pts) && Math.abs(g.pts - pts) < 0.15);
-      // An explicit game selection records what the user already locked, even if
-      // the player has since tipped off again or Sleeper's reported slot points lag.
-      // Validate the exact game, slot, player and final score; legacy point-only
-      // marks still require the public feed to agree.
+      const finished = games.filter(g => g.state === "done" && !g.dnp && Number.isFinite(g.pts));
+      const matching = finished.filter(g => Number.isFinite(pts) && Math.abs(g.pts - pts) < 0.15);
       const same = local && String(local.pid) === String(id) && Number.isFinite(local.pts);
-      const exactGame = same && local.gid && games.find(g => String(g.gid) === String(local.gid) &&
-        g.state === "done" && !g.dnp && Number.isFinite(g.pts));
-      if (exactGame) {
-        locks[i] = { ...local, pts: exactGame.pts, date: exactGame.date, auto: false };
+      const exact = same && local.gid && finished.find(g => String(g.gid) === String(local.gid));
+      const legacy = same && !local.gid ? finished.filter(g => g.date === local.date && Math.abs(g.pts - local.pts) < 0.15) : [];
+      // The recorded game wins over the public points for this slot. Refresh
+      // corrections only from the same game; never substitute a later game's box score.
+      const savedGame = exact || (legacy.length === 1 ? legacy[0] : null);
+      const persisted = same && local.gid && local.recordedAt && /^\d{4}-\d{2}-\d{2}$/.test(local.date || "");
+      if (savedGame || persisted) {
+        locks[i] = savedGame ? { ...local, pts: savedGame.pts, date: savedGame.date } : local;
         delete inferred[i];
-        if (!Number.isFinite(pts) || Math.abs(exactGame.pts - pts) >= 0.15) {
-          conflicts.push({ slot: i, pid: id, recorded: exactGame.pts, posted: pts });
-        }
-      } else if (locks[i]) {
-        return;
-      } else if (same && !local.gid && Number.isFinite(pts) && Math.abs(local.pts - pts) < 0.15) {
-        locks[i] = local;
       } else if ((Number.isFinite(pts) && pts !== 0) || matching.length) {
         uncertain.push({ slot: i, pid: id, points: pts, game: matching.length === 1 ? matching[0] : null });
       }
     });
-    return { locks, inferred, uncertain, conflicts };
+    // Matching an older game is a clue, not enough to close a user's slot.
+    return { locks, inferred, uncertain };
   }
 
   const api = { plan, detectLocks, lockEvidence, creditedGame, gameDist, holdValue, beatChance, expected, PLAYS, DEFAULTS };

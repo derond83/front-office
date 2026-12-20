@@ -287,3 +287,14 @@ Projections are refreshed twice a day (6 AM and noon Eastern).
 
 - Draft pick values in the league value table.
 - Rookie and taxi planning for the offseason in football.
+
+### Private decision log
+
+On a selected team's matchup, use **Private decision log → Record this advice**. Nothing is recorded automatically. Use **Export JSON** for analysis and **Clear log** to remove the saved records from that browser. The log is excluded from settings sync, is capped at 300 snapshots without silently evicting old decisions, and has no league write access. Keep exports and verified results outside the repository; they can include private league and lineup details.
+
+Run `node scripts/grade-decisions.js /path/to/private-export.json /path/to/verified-finals.json`. The second file is an independently verified outcome export prepared after games end, with `{ "nfl": [...], "nba": [...] }`. Only match identical league, season, week, and roster IDs:
+
+- NFL outcome: `league, season, week, roster, final: true, endedAt` (ISO timestamp), `starters, rosterPlayers, playerPoints` (player ID to actual points), `points, opponentPoints`. The app and the frozen raw-projection lineup are both kickoff-constrained at capture. Replay holds the opponent score fixed and refuses missing or unattributable replacement points. Actual W/L is reported separately on scored weeks.
+- NBA outcome: `league, season, week, roster, pid, game, final: true, startedAt, endedAt, points`, where `game` is the final scheduled game captured as `nextGame`, and `points` are actual points with the league's scoring settings (including verified DNP as zero). Compare against banking the finished score if it met the next-game expectation. Only one-open-slot, one-game-left decisions are graded, assuming the same starter remains in that slot. NBA results are point differences, not wins or a general whole-lineup replay.
+
+The evaluator reports coverage and policy disagreements. It uses the first recorded decision per NBA game and the first NFL snapshot per week; it does not treat an unscored decision or equal choices as evidence of an edge.

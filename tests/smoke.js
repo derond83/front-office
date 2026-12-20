@@ -294,6 +294,7 @@ for (const home of window.HOME_LEAGUES) {
 }
 
 test("recommendation correctness regressions", () => require("./recommendations.js"));
+test("private decision logging and replay", () => require("./decision-log.js"));
 test("performance scorecard: ranks, eligibility and leakage guards", () => require("./performance.js"));
 test("team action cards render in both sports and handle missing data", () => {
   require("node:child_process").execFileSync(process.execPath, [path.join(__dirname, "actions.js")], { stdio: "pipe", timeout: 20000 });

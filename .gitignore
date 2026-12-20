@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 .DS_Store
+
+# Personal decision data belongs outside the repository.
+front-office-private-decisions*.json

@@ -21,12 +21,14 @@ async function run() {
   const ctx = { id: "123", data: { rosters: [{ roster_id: 2, owner_id: "o" }], users: [{ user_id: "o", team_name: "<Rival>" }] }, source: "live" };
   const html = env.DH.actionsHtml(ctx, {
     lineup: "<p>Start example</p>", inSeason: true, moves: [{ add: { name: "<Add>" }, drop: { name: "Drop me" }, starts: true }],
-    trades: [{ give: ["a"], get: ["b"], partner: 2, fills: ["RB"], myGain: 5, myValue: -7, myDrop: ["c"] }],
+    trades: [{ give: ["a"], get: ["b"], partner: 2, fills: ["RB"], myGain: 5, myValue: 98, myMarketDelta: -7, myDrop: ["c"] }],
     info: { a: { name: "Send" }, b: { name: "Target" }, c: { name: "Release" } }, formatTrade: (v) => String(v),
   });
   for (const text of ["What to do next", "Start example", "&lt;Add&gt;", "Drop me", "&lt;Rival&gt;", "Target",
-    "modeled starter value +5", "dynasty value −7", "Release"]) assert.ok(html.includes(text), text);
+    "Modeled starter value +5", "Market value −7", "value given up", "Release"]) assert.ok(html.includes(text), text);
   assert.ok(!html.includes("<Rival>"));
+  assert.doesNotMatch(html, /98/);
+  assert.match(html, /Check availability, claim cutoff and any FAAB cost/);
   const noAdvice = env.DH.actionsHtml(ctx, { lineup: "", inSeason: false, moves: [], trades: [], info: {}, formatTrade: String });
   assert.match(noAdvice, /No active weekly matchup/);
   assert.match(noAdvice, /No add\/drop clears/);
@@ -79,24 +81,46 @@ async function run() {
   env.fetch = async url => {
     assert.match(url, /scoreboard\?dates=2030&seasontype=2&week=15/);
     if (failSchedule) throw new Error("No verified schedule");
-    return { ok: true, json: async () => ({ events: [mock(["PHI", "WAS"], -4, "post"), mock(["DAL", "NYG"], 24, "pre")] }) };
+    return { ok: true, json: async () => ({ events: [mock(["PHI", "WAS"], -4, "post"), mock(["DAL", "NYG"], 24, "pre"), mock(["BUF", "MIA"], 20, "pre")] }) };
   };
   env.DH.sleeper = { get: async () => [{ roster_id: 1, starters: ["fixed", "wr"], starters_points: [19, 0] }] };
-  const gameCtx = { id: "fixture", rosterId: 1, store: { get: (k, v) => v }, rerender() {}, data: {
+  const gameCtx = { id: "9915", rosterId: 1, store: { get: (k, v) => v }, rerender() {}, data: {
     league: { season: "2030", roster_positions: ["QB", "WR", "BN", "BN"], scoring_settings: { pts: 1 } },
     state: { season: "2030", week: 15, season_type: "regular" },
     rosters: [{ roster_id: 1, players: ["fixed", "qb", "wr", "sub"] }],
     players: { fixed: { team: "PHI", full_name: "Already played" }, qb: { team: "DAL", full_name: "Bench QB" },
-      wr: { team: "DAL", full_name: "Current WR" }, sub: { team: "NYG", full_name: "Eligible WR" } }
+      wr: { team: "BUF", full_name: "Current WR" }, sub: { team: "NYG", full_name: "Eligible WR" } }
   } };
   const slotFits = (id, slot) => (["qb", "fixed"].includes(id) ? "QB" : "WR") === slot;
   const sp = { sport: "nfl", fits: slotFits, chips: () => "", groupsOf: () => [], spread: () => 1, compact: true };
   const render = () => env.DH.matchupHtml(gameCtx, sp);
   assert.match(render(), /Checking kickoff times/);
   await new Promise(resolve => setImmediate(resolve));
+  // Exercise the real private-log panel and click handler with isolated local storage.
+  const handlers = {};
+  const stored = new Map();
+  env.document = { addEventListener: (kind, fn) => { handlers[kind] = fn; } };
+  env.localStorage = { getItem: k => stored.get(k), setItem: (k, v) => stored.set(k, v), removeItem: k => stored.delete(k) };
+  env.setTimeout = () => 1; env.clearTimeout = () => {};
+  gameCtx.el = {};
+  load("js/decision-log.js");
   const changes = render();
+  assert.match(changes, /Record this advice/);
+  assert.equal(stored.size, 0);
+  const status = { textContent: "" };
+  const button = { dataset: { foDecisions: "record" }, parentElement: gameCtx.el,
+    closest: () => ({ querySelector: () => status }) };
+  handlers.click({ target: { closest: () => button } });
+  assert.match(status.textContent, /Recorded on this device/);
+  const saved = JSON.parse(stored.get("front-office.private-decisions.v1"))[0];
+  assert.deepEqual(saved.fixed, [0]);
+  assert.deepEqual(saved.app, ["fixed", "sub"]);
+  assert.equal(stored.size, 1);
+  delete gameCtx.el;
+
   assert.match(changes, /Eligible WR.*currently Current WR/);
-  assert.match(changes, /\+6\.0 projected points/);
+  assert.match(changes, /\+6\.0 fantasy points for the full plan/);
+  assert.match(changes, /<time datetime="2030-12-20T19:00:00.000Z">/);
   assert.doesNotMatch(changes, /Bench QB|Already played/);
   assert.match(env.DH.matchupHtml(gameCtx, { ...sp, compact: false }), /Eligible WR.*currently Current WR/);
   failSchedule = true;
@@ -131,6 +155,16 @@ async function run() {
   assert.match(lockEl.innerHTML, /Start \/ sit \/ lock/);
   assert.match(lockEl.innerHTML, /action-locks|No lineup or Lock-In change/);
   assert.doesNotMatch(lockEl.innerHTML, /Waiting for current starters/);
+  const later = Date.now() + 6 * 60_000;
+  env.Date = class extends Date { static now() { return later; } };
+  env.fetch = async () => { throw new Error("Offline during refresh"); };
+  env.DH.sleeper = { get: async () => { throw new Error("Offline during refresh"); } };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    env.DH.sports.nba.render(lockCtx, lockEl);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.match(lockEl.innerHTML, /Waiting for current starters/);
+  assert.doesNotMatch(lockEl.innerHTML, /action-locks/);
   console.log("Today and Roster passed on both bundled league renderers");
 }
 run().catch((err) => { console.error(err); process.exitCode = 1; });

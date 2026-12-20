@@ -517,3 +517,17 @@ details.fold[open] > summary { margin-bottom: 4px; }
 .action-list { margin: 0; padding-inline-start: 20px; }
 .action-locks { width: 100%; margin: 0; }
 .action-locks .todo { flex-wrap: wrap; }
+
+.action-status { margin: 0 0 12px; }
+.action-facts { display: grid; gap: 6px; margin: 0; width: 100%; font-size: .92rem; }
+.action-facts > div { display: grid; grid-template-columns: minmax(6rem, 30%) minmax(0, 1fr); gap: 8px; }
+.action-facts dt { font-weight: 600; }
+.action-facts dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.action-facts time { font-weight: 600; color: var(--ink); }
+
+.valuation-note { display: block; color: var(--muted); font-size: .8rem; }
+
+.private-decision-log { margin-block: .65rem; }
+.private-decision-log summary { cursor: pointer; }
+.private-decision-log button { margin-inline-end: .7rem; min-height: 2.75rem; }
+.private-decision-log [role="status"] { margin-block: .25rem; }

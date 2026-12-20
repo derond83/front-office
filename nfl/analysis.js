@@ -317,7 +317,10 @@
       const redraft = table(s, "redraft", format.base)?.[pid]?.[0] ?? null;
       const value = dynasty == null || redraft == null ? (dynasty ?? redraft ?? 0) :
         (1 - cfg.winNow) * dynasty + cfg.winNow * redraft;
-      return { value, dynasty, redraft, trend: base?.[1] || 0 };
+      return { value, dynasty, redraft, trend: base?.[1] || 0,
+        dynastyFormat: tep?.[pid] != null ? format.label : (format.base === "sf" ? "Superflex · no TE premium" : "1QB · no TE premium"),
+        dynastyAsOf: s.updated || null,
+      };
     };
     const hasTep = (s) => !format.tep || !!table(s, "dynasty", format.key);
 
@@ -340,7 +343,7 @@
       };
       if (domain === "off") {
         const v = offValue(id, src);
-        Object.assign(base, { value: v.value, dynasty: v.dynasty, redraft: v.redraft, trend: v.trend });
+        Object.assign(base, v);
         if (other) base.compare = { label: other[1].label, ...offValue(id, other[1]) };
       } else if (domain === "idp") {
         const v = idpVals.players[id];

@@ -70,6 +70,11 @@
       const par = p.par == null ? "" : ` <span class="par" title="Points per game above a waiver-level player at his position">${p.par >= 0 ? "+" : "−"}${Math.abs(p.par).toFixed(1)}</span>`;
       return `<span class="val">${p.value.toFixed(1)}<small>pts/g</small></span>${par}`;
     };
+    const rosterValue = (p) => p.domain === "off"
+      ? `<span class="val">${p.dynasty == null ? "–" : int(p.dynasty)}</span>
+        ${p.dynasty == null || Math.round(p.dynasty) !== Math.round(p.value)
+          ? `<small class="valuation-note">Model ${p.value ? int(p.value) : "–"}</small>` : ""}`
+      : valueCell(p);
     const trendTag = (p) => {
       if (p.domain !== "off" || !p.trend) return "";
       return p.trend > 0 ? `<span class="mv-up" title="Change in the last month">▲${int(p.trend)}</span>` : `<span class="mv-down" title="Change in the last month">▼${int(-p.trend)}</span>`;
@@ -94,9 +99,18 @@
     const detailRow = (p, cols) => {
       let body;
       if (p.domain === "off") {
-        const line = (label, v) => `<tr><td>${esc(label)}</td><td class="num">${v.dynasty ? int(v.dynasty) : "–"}</td><td class="num">${v.redraft ? int(v.redraft) : "–"}</td><td class="num">${v.trend ? (v.trend > 0 ? "+" : "") + int(v.trend) : "–"}</td></tr>`;
-        body = `<table><thead><tr><th>Source</th><th class="num">Dynasty</th><th class="num">Redraft</th><th class="num">30-day change</th></tr></thead><tbody>
-          ${line(result.source.label, p)}${p.compare ? line(p.compare.label, p.compare) : ""}</tbody></table>`;
+        const num = (n) => Number.isFinite(n) ? int(n) : "–";
+        const line = (label, v) => `<tr><td>${esc(label)}<small class="valuation-note">
+          ${esc(v.dynastyFormat)}${v.dynastyAsOf ? ` · dynasty snapshot ${esc(v.dynastyAsOf)}` : ""}</small></td>
+          <td class="num">${num(v.dynasty)}</td><td class="num">${num(v.redraft)}</td></tr>`;
+        const blend = p.dynasty != null && p.redraft != null
+          ? `Win-now is ${pct(result.cfg.winNow)}; the model weights redraft by that share.`
+          : "One input is missing, so the model uses the available value.";
+        body = `<p class="small"><strong>Model value: ${num(p.value)}</strong> · ${blend}</p>
+          <table><thead><tr><th>Source and dynasty format</th><th class="num">Raw dynasty</th><th class="num">Redraft</th></tr></thead><tbody>
+          ${line(result.source.label, p)}${p.compare ? line(p.compare.label, p.compare) : ""}</tbody></table>
+          <p class="small muted">Compare raw dynasty only against the same source, format and date. Redraft values are supplied via Dynasty Daddy.</p>`;
+
       } else if (p.domain === "idp" && p.idp) {
         const m = p.idp.model, fp = p.idp.fp;
         const lines = m ? m.lines.map((l) => `<tr><td>${l.season}</td><td class="num">${l.gp}</td><td class="num">${pct(l.snapShare)}</td><td class="num">${l.tklPg.toFixed(1)}</td><td class="num">${l.sacks}</td><td class="num">${l.ints}</td><td class="num">${l.ppg.toFixed(1)}</td><td class="num">${l.adjPpg.toFixed(1)}</td></tr>`).join("") : "";
@@ -160,6 +174,7 @@
         { title: "Trades", note: "How trade ideas are judged. Trades use offensive market value only; IDP has no trade market.", body: DH.knobsHtml(ctx, TRADE_KNOBS, knobValues()) },
         { title: "Locked players", note: "Never suggested as a drop, and never offered in a trade.", body: DH.lockedListHtml(locked, mine, posChips) },
       ])}
+      ${DH.privateDecisionPanel?.(ctx, null) || ""}
       <div class="toolbar"><button type="button" class="more reset" data-reset>Reset settings to defaults</button><span class="muted small" data-r="settings-sum">${esc(settingsSummary())}</span></div></div>`;
     }
 
@@ -304,24 +319,24 @@
           <td class="num muted">${rank}</td>
           <td class="slot">${mine ? esc(DH.fmt.slot(slot)) : '<span class="muted">FA</span>'}</td>
           <td>${nameCell(p)}</td><td>${posChips(p.groups)}</td>
-          <td class="num">${ageFmt(p.age)}</td><td class="num">${valueCell(p)}</td>
+          <td class="num">${ageFmt(p.age)}</td><td class="num">${rosterValue(p)}</td>
           <td style="white-space:nowrap"><span class="fitbar"><i style="width:${(fit / maxFit * 100).toFixed(0)}%"></i></span>${fit.toFixed(2)}${boost}</td>
           <td>${action}</td>
         </tr>${view.open.has(p.id) ? detailRow(p, 8) : ""}`;
       }).join("") || `<tr><td colspan="8" class="muted">No players match.</td></tr>`;
       const rest = rows.length - shown.length;
       return `<div class="table-wrap"><table>
-          <thead><tr><th class="num">#</th><th>Slot</th><th>Player</th><th>Pos</th><th class="num">Age</th><th class="num">Value</th><th>Fit</th><th>Drop for / keep</th></tr></thead>
+          <thead><tr><th class="num">#</th><th>Slot</th><th>Player</th><th>Pos</th><th class="num">Age</th><th class="num">${view.wirePos === "idp" ? "Model value" : "Raw dynasty"}</th><th>Fit</th><th>Drop for / keep</th></tr></thead>
           <tbody>${body}</tbody></table></div>
         ${rest > 0 ? `<button type="button" class="more" data-more="${shown.length}">Show ${Math.min(PAGE, rest)} more of ${rest}</button>` : ""}`;
     }
 
     function playersTab() {
       const seg = (vals) => vals.map(([v, l]) => `<button type="button" data-pos="${v}" aria-pressed="${view.wirePos === v}">${l}</button>`).join("");
-      const sort = [["value", "Value"], ["fit", "Best fit for my roster"], ["trend", "Rising (30 days)"], ["age", "Youngest first"], ["hot", "Most added on Sleeper"]];
+      const sort = [["value", "Model value"], ["fit", "Best fit for my roster"], ["trend", "Rising (30 days)"], ["age", "Youngest first"], ["hot", "Most added on Sleeper"]];
       return `<section class="section">
         <div class="section-head"><h2>Players</h2>
-          <p>Your roster and the waiver wire in one list, so you can see where each free agent would slot in.${result.hasIdp ? " Offense and IDP are listed separately, since their values aren't on the same scale." : ""} <span class="mine-key">Your players</span> are highlighted; taxi players are hidden unless you show them. Fit is value boosted at positions where you're thin. Lock one of your players to keep him out of drop suggestions.</p></div>
+          <p>Your roster and the waiver wire in one list, so you can see where each free agent would slot in.${result.hasIdp ? " Offense and IDP are listed separately, since their values aren't on the same scale." : ""} <span class="mine-key">Your players</span> are highlighted; taxi players are hidden unless you show them. The raw dynasty column is not blended. The model can blend in redraft according to Win-now; tap a player to see both sources and how the value was built. Fit is value boosted for roster needs. Lock one of your players to keep him out of drop suggestions.</p></div>
         <div class="toolbar">
           <div class="seg" role="group" aria-label="Offense position filter">${seg([["off", "Offense"], ["QB", "QB"], ["RB", "RB"], ["WR", "WR"], ["TE", "TE"]])}</div>
           ${result.hasIdp ? `<div class="seg" role="group" aria-label="IDP position filter">${seg([["idp", "IDP"], ["DL", "DL"], ["LB", "LB"], ["DB", "DB"]])}</div>` : ""}

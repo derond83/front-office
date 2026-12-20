@@ -320,14 +320,38 @@
       mine: { active: candidates(mineRoster, myM), starters: (myM && myM.starters) || mineRoster.starters },
       theirs: oppRoster ? { active: candidates(oppRoster, oppM), starters: (oppM && oppM.starters) || oppRoster.starters } : null,
     });
+    const log = () => {
+      if (!nfl || !DH.privateDecisionPanel || ctx.teamGuessed) return "";
+      const baseline = Lineup.matchup({ slots, fits: sp.fits, spread: sp.spread, canMove,
+        pts: id => finalPoints.get(id) ?? raw(id), mine: { active: candidates(mineRoster, myM), starters: myM.starters } });
+      const expiresAt = Math.min(...[...feed.schedule.values()].filter(g => !g.started && g.start > Date.now() + 60_000).map(g => g.start - 60_000));
+      return DH.privateDecisionPanel(ctx, { sport: "nfl", season: Number(proj.season), week, slots,
+        checkedAt: Math.min(feed.at, entry.at), expiresAt, set: res.me.current, app: res.me.best, baseline: baseline.me.best,
+        projectionAt: proj.updated, fixed: res.me.current.flatMap((id, i) => id && !canMove(id) ? [i] : []),
+        candidates: candidates(mineRoster, myM).filter(canMove).map(id => ({ id, raw: raw(id), adjusted: pts(id),
+          injury: injury(id), fits: slots.flatMap((slot, i) => sp.fits(id, slot) ? [i] : []) })),
+        projectedGain: res.me.bestTotal - res.me.currentTotal });
+    };
+    const changed = res.changes;
+    const gain = res.me.bestTotal - res.me.currentTotal;
+    const planNames = changed.map(({ start, sit }) => [start, sit]).flat().filter(Boolean);
+    // A linked swap becomes unavailable when either an incoming or outgoing player's game begins.
+    const kickoff = nfl ? Math.min(...planNames.map(id => game(id)?.start).filter(Number.isFinite)) : Infinity;
+    const when = !Number.isFinite(kickoff) ? "" : `<time datetime="${new Date(kickoff).toISOString()}">${esc(new Date(kickoff).toLocaleString([], {
+      weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+    }))}</time>`;
+    const deadline = nfl ? (when ? `Before ${when} (first verified kickoff in this plan).` : "Check kickoff locks in Sleeper; exact cutoff not verified.")
+      : "Make the changes before affected games lock in Sleeper.";
+    const watch = [...new Set(changed.map(d => d.start).filter(id => id && ["Questionable", "Doubtful"].includes(injury(id))))];
+    const timingAndGain = () => DH.actionFacts([
+      ["By", deadline], ["Projected gain", `+${gain.toFixed(1)} fantasy points for the full plan`],
+      ...(watch.length ? [["Recheck", `${watch.map(id => `${esc(pname(id))} (${esc(injury(id))})`).join(", ")} before lock.`]] : []),
+    ]);
     if (sp.compact) {
-      const gain = res.me.bestTotal - res.me.currentTotal;
-      const changed = res.changes;
-      if (!changed.length || gain <= 0.05) return '<p>No projected scoring upgrade among the slots you can still change.</p>';
-      if (changed.length > 3) return `<p><strong>+${gain.toFixed(1)} projected points</strong> across ${changed.length} linked slot changes. Open the full lineup before making any swap.</p>`;
+      if (!changed.length || gain <= 0.05) return '<p>No projected scoring upgrade among the slots you can still change.</p>' + log();
+      if (changed.length > 3) return `<p><strong>${changed.length} linked slot changes.</strong> Open the full lineup before making any swap.</p>${timingAndGain()}` + log();
       const show = changed.map((d) => `<li><strong>${esc(d.start ? pname(d.start) : "Leave open")}</strong> at ${esc(slotLabel(d.slot))}${d.sit ? ` (currently ${esc(pname(d.sit))})` : ""}</li>`).join("");
-      return `<ol class="action-list">${show}</ol>
-        <p class="small muted"><strong>+${gain.toFixed(1)} projected points</strong> for the full plan. Apply these slot changes together and confirm kickoff locks in Sleeper.</p>`;
+      return `<ol class="action-list">${show}</ol>${timingAndGain()}${changed.length > 1 ? '<p class="small muted">Apply these slot changes together.</p>' : ""}` + log();
     }
     const f1 = (v) => v.toFixed(1);
     const oppName = oppRoster ? DH.teamName(data, oppRoster.roster_id) : null;
@@ -403,11 +427,14 @@
     }).filter(Boolean);
     if (tossups.length) notes.push(`${tossups.slice(0, 3).join("; ")}.`);
 
-    return `${lineups}
-      <section class="section"><div class="section-head"><h2>Lineup changes</h2><p>Compared with the lineup you have set in Sleeper for week ${week}.</p></div>${changes}</section>
+    return `${lineups}${log()}
+      <section class="section"><div class="section-head"><h2>Lineup changes</h2><p>Compared with the lineup you have set in Sleeper for week ${week}.</p></div>${changes}${changed.length && gain > 0.05 ? timingAndGain() : ""}</section>
       ${notes.length ? `<section class="section"><div class="section-head"><h2>Before ${sp.sport === "nfl" ? "kickoff" : "games lock"}</h2></div><ul class="notes">${notes.map((n) => `<li>${n}</li>`).join("")}</ul></section>` : ""}
       <p class="small muted">Projections: Sleeper, week ${week}, refreshed ${esc(new Date(proj.updated).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))} (twice a day). Win chance compares the two lineups shown.</p>`;
   };
+
+  // Values may include escaped HTML (e.g. a verified deadline's <time> element).
+  DH.actionFacts = (rows) => `<dl class="action-facts">${rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 
   /** A short action view for the team already selected in this league. Advice only. */
   DH.actionsHtml = function (ctx, { lineup, lineupTitle = "Start / sit", moves, trades, info, draft, inSeason, formatTrade }) {
@@ -420,24 +447,31 @@
     const names = (ids) => (ids || []).map((id) => esc(info[id]?.name || `Player ${id}`)).join(", ");
     const move = moves?.[0], trade = trades?.[0];
     const depth = move?.fills?.length ? move.fills : move?.fixes || [];
+    const tradeStarter = trade?.myStarterGain ?? trade?.myGain;
+    const marketDelta = trade?.myMarketDelta;
     const moveBody = move ? `<p><strong>Add ${esc(move.add.name)}</strong>${move.drop ? ` · Drop ${esc(move.drop.name)}` : " · Open roster spot"}</p>
-      <p class="small muted"><strong>Now:</strong> ${move.starts ? "Profiles as a starter" : "Bench depth"}${depth.length ? ` · helps ${esc(depth.join(", "))} depth` : ""}.
-      <strong>Later:</strong> ${move.kind === "balance" ? "Fills a roster need without trading down in the model" : "Rated on dynasty value and positional need"}. Check claim priority or FAAB in Sleeper.</p>`
-      : "<p>No add/drop clears your current upgrade rules.</p>";
+      ${DH.actionFacts([
+        ["Before claiming", "Check availability, claim cutoff and any FAAB cost in Sleeper."],
+        ["Roster impact", `${move.starts ? "Fits a modeled starter slot" : "Bench depth"}${depth.length ? ` · helps ${esc(depth.join(", "))} depth` : ""}.`],
+        ["Dynasty impact", move.kind === "balance" ? "Addresses a depth need; review the value of what you drop." : "Ranked by dynasty value and roster fit; no weekly gain estimate."],
+      ])}` : "<p>No add/drop clears your current upgrade rules.</p>";
     const tradeBody = trade ? `<p>Offer <strong>${names(trade.give)}</strong> for <strong>${names(trade.get)}</strong> to ${esc(DH.teamName(ctx.data, trade.partner))}.</p>
-      <p class="small muted"><strong>Now:</strong> modeled starter value ${signed(trade.myStarterGain ?? trade.myGain)} (not weekly points).
-      <strong>Later:</strong> dynasty value ${signed(trade.myMarketDelta ?? trade.myValue)}; not a forecast of points or trade acceptance.
-      ${trade.fills?.length ? `They gain at ${esc(trade.fills.join(", "))}.` : "See the offer breakdown."}
-      ${trade.myDrop?.length ? `You’d also release ${names(trade.myDrop)}.` : ""}</p>`
-      : "<p>No trade clears your current fairness and roster rules.</p>";
+      ${DH.actionFacts([
+        ["Starters", Number.isFinite(tradeStarter) ? `Modeled starter value ${signed(tradeStarter)}; not weekly fantasy points.` : "Not estimated."],
+        ["Dynasty market", Number.isFinite(marketDelta) ? `Market value ${signed(marketDelta)}${marketDelta < 0 ? " (value given up)" : ""}.`
+          : Number.isFinite(trade.myValue) ? `Adjusted trade value ${signed(trade.myValue)}; raw market change unavailable.` : "Not available."],
+        ...(trade.fills?.length ? [["Their fit", `Helps their ${esc(trade.fills.join(", "))} depth.`]] : []),
+        ...(trade.myDrop?.length ? [["Also release", names(trade.myDrop)]] : []),
+        ["Before offering", "Check availability and the trade deadline in Sleeper."],
+      ])}` : "<p>No trade clears your current fairness and roster rules.</p>";
     const first = draft
       ? card("Rookie draft", "<p>Your rookie draft is active or pending. Use the draft board to compare available picks.</p>", "draft", "Open draft board")
       : inSeason ? card(lineupTitle, lineup, "matchup", "Open full matchup")
       : card(lineupTitle, "<p>No active weekly matchup. Focus on roster moves and trades.</p>");
     return `<section class="section next-actions" aria-labelledby="next-actions-title">
-      <div class="section-head"><h2 id="next-actions-title">What to do next</h2>
-        <p>Review the advice here. Make your moves in Sleeper.</p></div>
-      ${ctx.source === "live" ? "" : '<p class="small muted">Using a saved roster snapshot. Confirm player availability in Sleeper.</p>'}
+      <div class="section-head"><h2 id="next-actions-title">What to do next</h2></div>
+      <p class="small muted action-status">${ctx.source === "live" ? "Advice only. Make your moves in Sleeper." :
+        "Saved roster snapshot. Verify availability and any moves in Sleeper."}</p>
       <div class="action-grid">${first}${card("Add / drop", moveBody, "moves", "See waiver moves")}${card("Trades", tradeBody, "trades", "See trade ideas")}</div></section>`;
   };
 

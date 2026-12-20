@@ -595,6 +595,25 @@
       starters: Object.fromEntries(OFFENSE.map((g) => [g, startersPer[g]])),
       options: { tolerance: Number(cfg.tradeTolerance), minValueShare: Number(cfg.tradeMinValue), minValueGain: 400 },
     }) : [];
+    const tradeAnalyzer = cfg.trades === false ? null : (() => {
+      const team = t => ({id:t.roster.roster_id, all:t.all, active:t.active, limit:maxActive});
+      const offense = id => info[id].domain === "off", defense = id => info[id].domain === "idp";
+      const dynasty = id => info[id].dynasty > 0 ? info[id].dynasty : null;
+      const redraft = id => info[id].unavailable ? 0 : info[id].redraft > 0 ? info[id].redraft : null;
+      const idp = id => info[id].unavailable ? 0 : Number.isFinite(info[id].ppg) ? Math.max(0,info[id].ppg) : null;
+      const metric = (key,label,unit,applies,value,slots,market=false) => {
+        const modeled = Object.fromEntries(teams.flatMap(t => t.all).filter(applies).map(id =>
+          [id,{...info[id],norm:value(id) ?? 0}]));
+        return {key,label,unit,applies,value,market,lineup:ids => bestLineup(ids.filter(id => applies(id) && modeled[id].norm > 0),modeled,slots)};
+      };
+      const metrics = [
+        metric("market","Offensive dynasty value","value",offense,dynasty,offSlots,true),
+        metric("now","Available offensive redraft value","value",offense,redraft,offSlots)
+      ];
+      if (hasIdp) metrics.push(metric("idp","Available IDP recent production","FP/G",defense,idp,idpSlots));
+      return {me:team(me),partners:teams.filter(t => t !== me).map(team),protected:id => locked.has(id),
+        options:{tolerance:Number(cfg.tradeTolerance)},metrics};
+    })();
     const groupRank = (id, g) => leagueG[g].sorted.filter((v) => v > strength(teams.find((t) => t.roster.roster_id === id).active, g) + 1e-9).length + 1;
     for (const t of trades) t.theirRanks = Object.fromEntries(t.fills.map((g) => [g, groupRank(t.partner, g)]));
 
@@ -618,7 +637,7 @@
         faab: ((league.settings && league.settings.waiver_budget) || 0) -
           ((me.roster.settings && me.roster.settings.waiver_budget_used) || 0),
       },
-      positions, needs: myNeeds, moves, waivers, trades, standings, info, repl: idpVals.repl, rookieDraft,
+      positions, needs: myNeeds, moves, waivers, trades, tradeAnalyzer, standings, info, repl: idpVals.repl, rookieDraft,
     };
   }
 

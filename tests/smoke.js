@@ -293,6 +293,7 @@ for (const home of window.HOME_LEAGUES) {
   });
 }
 
+test("hypothetical trade analyzer", () => require("./trade-analyzer.js"));
 test("recommendation correctness regressions", () => require("./recommendations.js"));
 test("private decision logging and replay", () => require("./decision-log.js"));
 test("performance scorecard: ranks, eligibility and leakage guards", () => require("./performance.js"));

@@ -16,6 +16,7 @@ Front Office gives waiver, trade, lineup and rookie-draft advice for Sleeper **d
   (or **Draft** when a rookies-only draft is pending), **Waivers**, and **Trades** carry the details. **Roster**
   has positional balance and the player list; **League** has the league value table. Section links and the back
   button work using `#/<league id>/<tab>`. **Settings** is under your team name. See the [decision UI direction](docs/decision-ui.md).
+- **Trade analyzer** (Trades): choose a team and build any player package or open a suggested trade. Compare both teams’ legal best lineups now and by dynasty value, inspect the market math, and check roster capacity. Other assets can be noted manually but are not priced or verified; no trade is sent to Sleeper.
 - **Settings** (per league, saved in this browser): your team, offensive values source (football), how waiver moves
   and trades are judged, trade values source (basketball), and your protected players. Use Settings → Protected players in either sport.
 - **Leagues page** (top right, or **＋ Add league**). A first visit starts here with a short welcome.

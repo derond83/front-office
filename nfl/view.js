@@ -162,6 +162,7 @@
         { title: "Trades", note: "How trade ideas are judged. Trades use offensive market value only; IDP has no trade market.", body: DH.knobsHtml(ctx, TRADE_KNOBS, knobValues()) },
         { title: "Locked players", note: "Never suggested as a drop, and never offered in a trade.", body: DH.lockedListHtml(locked, mine, posChips) },
       ])}
+      ${DH.privateDecisionPanel?.(ctx, null) || ""}
       <div class="toolbar"><button type="button" class="more reset" data-reset>Reset settings to defaults</button><span class="muted small" data-r="settings-sum">${esc(settingsSummary())}</span></div></div>`;
     }
 

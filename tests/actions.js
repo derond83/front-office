@@ -70,7 +70,7 @@ async function run() {
     return { ok: true, json: async () => ({ events: [mock(["PHI", "WAS"], -4, "post"), mock(["DAL", "NYG"], 24, "pre")] }) };
   };
   env.DH.sleeper = { get: async () => [{ roster_id: 1, starters: ["fixed", "wr"], starters_points: [19, 0] }] };
-  const gameCtx = { id: "fixture", rosterId: 1, store: { get: (k, v) => v }, rerender() {}, data: {
+  const gameCtx = { id: "9915", rosterId: 1, store: { get: (k, v) => v }, rerender() {}, data: {
     league: { season: "2030", roster_positions: ["QB", "WR", "BN", "BN"], scoring_settings: { pts: 1 } },
     state: { season: "2030", week: 15, season_type: "regular" },
     rosters: [{ roster_id: 1, players: ["fixed", "qb", "wr", "sub"] }],
@@ -82,7 +82,28 @@ async function run() {
   const render = () => env.DH.matchupHtml(gameCtx, sp);
   assert.match(render(), /Checking kickoff times/);
   await new Promise(resolve => setImmediate(resolve));
+  // Exercise the real private-log panel and click handler with isolated local storage.
+  const handlers = {};
+  const stored = new Map();
+  env.document = { addEventListener: (kind, fn) => { handlers[kind] = fn; } };
+  env.localStorage = { getItem: k => stored.get(k), setItem: (k, v) => stored.set(k, v), removeItem: k => stored.delete(k) };
+  env.setTimeout = () => 1; env.clearTimeout = () => {};
+  gameCtx.el = {};
+  load("js/decision-log.js");
   const changes = render();
+  assert.match(changes, /Record this advice/);
+  assert.equal(stored.size, 0);
+  const status = { textContent: "" };
+  const button = { dataset: { foDecisions: "record" }, parentElement: gameCtx.el,
+    closest: () => ({ querySelector: () => status }) };
+  handlers.click({ target: { closest: () => button } });
+  assert.match(status.textContent, /Recorded on this device/);
+  const saved = JSON.parse(stored.get("front-office.private-decisions.v1"))[0];
+  assert.deepEqual(saved.fixed, [0]);
+  assert.deepEqual(saved.app, ["fixed", "sub"]);
+  assert.equal(stored.size, 1);
+  delete gameCtx.el;
+
   assert.match(changes, /Eligible WR.*currently Current WR/);
   assert.match(changes, /\+6\.0 projected points/);
   assert.doesNotMatch(changes, /Bench QB|Already played/);

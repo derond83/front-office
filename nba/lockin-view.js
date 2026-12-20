@@ -41,7 +41,7 @@
             (projections[r.player_id] = projections[r.player_id] || []).push({ d: r.date, opp: r.opponent, gid: r.game_id, s: st });
           }
         }
-        cache.set(key, { at: Date.now(), schedule: schedule || (have && have.schedule), stats: stats || (have && have.stats), projections: projections || (have && have.projections) });
+        cache.set(key, { at: Date.now(), verified: Array.isArray(schedule) && schedule.length > 0 && Array.isArray(stats), schedule: schedule || (have && have.schedule), stats: stats || (have && have.stats), projections: projections || (have && have.projections) });
         cache.delete(`${key}:pending`);
         rerender();
       }).catch(() => cache.delete(`${key}:pending`));
@@ -225,13 +225,28 @@
     }
     for (const d of holdNow.filter((x) => !outs.includes(x.pid))) todo.push(`<li class="todo"><span class="rec rec-hold">Hold</span><span class="todo-body">${who(d.pid)} <span class="small muted">${esc(DH.fmt.slot(slots[d.slot]))}</span>
       <span class="small">${f1(d.x)} vs target ${f1(d.target)} · ${d.left} game${d.left === 1 ? "" : "s"} left</span></span></li>`);
+    const log = () => {
+      if (!DH.privateDecisionPanel || ctx.teamGuessed) return "";
+      const retrieved = cache.get(mkey)?.at || 0;
+      const checkedAt = Math.min(wk.at, retrieved);
+      const verified = wk.verified && myM && checkedAt > 0 && Date.now() - checkedAt < 60000;
+      const decisions = verified ? P.decisions.flatMap(d => {
+        const info = P.info[d.pid];
+        const next = info.upcoming[0];
+        if (!d.game.gid || !next?.gid || !Number.isFinite(info.means[0])) return [];
+        return [{ pid: d.pid, game: d.game.gid, nextGame: next.gid, slot: d.slot, points: d.x, target: d.target, nextExpected: info.means[0],
+          app: d.rec, baseline: d.x >= info.means[0] ? "lock" : "hold",
+          isolated: P.openIdx.length === 1 && info.upcoming.length === 1 && d.lockSlot === d.slot }];
+      }) : [];
+      return DH.privateDecisionPanel(ctx, decisions.length ? { sport: "nba", season, week, checkedAt, decisions } : null);
+    };
     if (sp.compact) {
       if (!myM || !Array.isArray(myM.starters) || !cache.get(mkey)?.at || !Array.isArray(wk.stats) || !(wk.schedule || []).length) {
         return '<p class="muted">Waiting for current starters, games, or box scores. Review Lock-In in the full matchup.</p>';
       }
-      if (!todo.length) return "<p>No lineup or Lock-In change recommended right now.</p>";
+      if (!todo.length) return "<p>No lineup or Lock-In change recommended right now.</p>" + log();
       return `<ol class="todos action-locks">${todo.slice(0, 3).join("")}</ol>
-        <p class="small muted">${todo.length > 3 ? `${todo.length - 3} more in the full matchup. ` : ""}Make the change in Sleeper. Lock decisions are time-sensitive.</p>`;
+        <p class="small muted">${todo.length > 3 ? `${todo.length - 3} more in the full matchup. ` : ""}Make the change in Sleeper. Lock decisions are time-sensitive.</p>` + log();
     }
     const checklist = `<section class="card section checklist"><div class="section-head"><h2>Today's checklist · ${dayName(today)}</h2>
         <p>Do these in Sleeper, in this order: locks first, then lineup moves. A starter's lock target is the score where locking him now ${P.goal === "win" ? "wins this matchup at least as often as holding his slot open (when the matchup isn't already decided either way; then it's the score worth the most points)" : "is worth as many points to your week as holding his slot open"}${sp.cushion ? `; you lock anything within ${f1(sp.cushion)} points of it` : ""}. Targets are recalculated each time you open this page, as games finish and slots fill.</p></div>
@@ -312,7 +327,7 @@
     if (!G) notes.push("Recent games didn't load, so the odds lean on projections only.");
     if (!wk.stats) notes.push("This week's box scores didn't load from Sleeper; finished games may be missing. Try Refresh.");
 
-    return `${board}${checklist}${todaySec}${lockSec}${slotSec}
+    return `${board}${checklist}${log()}${todaySec}${lockSec}${slotSec}
       ${notes.length ? `<section class="section"><div class="section-head"><h2>Before games lock</h2></div><ul class="notes">${notes.map((n) => `<li>${n}</li>`).join("")}</ul></section>` : ""}
       <p class="small muted">Games and box scores: Sleeper, live (loaded ${new Date(wk.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}). <button type="button" class="linklike" data-lockin-refresh>Refresh</button>.
       Recent games and projections refresh twice a day. Lock-In format details: <a href="https://support.sleeper.com/en/articles/4644860-league-formats-game-modes" target="_blank" rel="noopener">Sleeper help</a>.</p>`;

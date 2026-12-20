@@ -81,12 +81,12 @@
       return '<div class="loading" role="status">Loading this week\'s projections…</div>';
     }
     const data = ctx.data, league = data.league, players = data.players || {};
-    const season = Number(proj.season), week = Number((data.state && data.state.week) || proj.week);
+    const season = Number(data.state?.season || proj.season), week = Number(data.state?.week || proj.week);
     const wk = weekData(season, week, ctx.rerender);
     if (!wk) return '<div class="loading" role="status">Loading this week\'s games from Sleeper…</div>';
 
     // Matchup (starters by slot, and Sleeper's running score)
-    const mkey = `lockin-m:${ctx.id}:${week}`;
+    const mkey = `lockin-m:${ctx.id}:${season}:${week}`;
     const mHave = cache.get(mkey);
     if (!mHave || (Date.now() - mHave.at > STALE && !cache.get(`${mkey}:pending`))) {
       if (!mHave) cache.set(mkey, { at: 0, list: (data.matchups && data.matchups.week === week ? data.matchups.teams : null) || [] });
@@ -117,16 +117,16 @@
     }
     for (const list of Object.values(teamGames)) list.sort((a, b) => a.date.localeCompare(b.date));
     // Live projections when Sleeper answered (they follow the week rollover); else the twice-daily copy.
-    const projGames = (id) => (wk.projections ? wk.projections[id] || [] : (proj.players[id] || {}).gm || []);
+    const projGames = (id) => (wk.projections ? wk.projections[id] || [] : (Number(proj.season) === season && Number(proj.week) === week ? proj.players[id]?.gm : null) || []);
 
     function weekOf(id) {
       const team = players[id] && players[id].team;
       const rows = statRows[id] || [];
       return (teamGames[team] || []).map((g) => {
-        const row = rows.find((r) => r.game_id === g.gid || r.date === g.date);
+        const row = rows.find((r) => r.game_id && g.gid ? String(r.game_id) === String(g.gid) : r.date === g.date);
         const st = row && row.stats;
         const played = st && (st.gp || st.sp);
-        const pg = projGames(id).find((x) => x.gid === g.gid || x.d === g.date);
+        const pg = projGames(id).find((x) => x.gid && g.gid ? String(x.gid) === String(g.gid) : x.d === g.date);
         // Finished, under way (started, or box score already coming in), or still to come.
         const state = g.status === "complete" ? "done" : g.status === "pre_game" && !played ? "upcoming" : "live";
         return { ...g, state, pts: state === "done" || (state === "live" && played) ? (played ? score(st) : 0) : null, dnp: state === "done" && !played, proj: pg ? score(pg.s) : null };
@@ -148,15 +148,10 @@
         }
         ps[id] = { hist: thisWeek.concat(older), games, injury: injury(id), slot: idx >= 0 && idx < slots.length ? idx : null };
       }
-      // Locks Sleeper shows: a slot still counting one of its player's earlier games after a later game of
-      // his has started can only be locked. (Between the lock and his next game it looks like any unlocked
-      // slot, so marks you've made fill that gap.)
-      const sleeperLocks = window.LockIn.detectLocks(starters.slice(0, slots.length), (m && m.starters_points) || [], (id) => ps[id] && ps[id].games);
-      const locks = { ...sleeperLocks };
-      const autoPids = new Set(Object.values(sleeperLocks).map((l) => String(l.pid)));
-      for (const [i, l] of Object.entries(marked)) if (!locks[i] && !autoPids.has(String(l.pid))) locks[i] = l;
+      const { locks, inferred, uncertain } = window.LockIn.lockEvidence(starters.slice(0, slots.length),
+        m?.starters_points || [], id => ps[id]?.games, marked);
       const plan = window.LockIn.plan({ slots, fits: sp.fits, players: ps, locks, today, cushion: sp.cushion || 0, ...extra });
-      return { plan, ps, starters, locks, auto: Object.keys(sleeperLocks).length };
+      return { plan, ps, starters, locks, auto: Object.keys(inferred).length, uncertain };
     }
 
     const mineRoster = data.rosters.find((r) => String(r.roster_id) === String(ctx.rosterId));
@@ -164,6 +159,12 @@
     const oppM = myM && myM.matchup_id != null ? matchups.find((m) => m.matchup_id === myM.matchup_id && String(m.roster_id) !== String(ctx.rosterId)) : null;
     const oppRoster = oppM ? data.rosters.find((r) => r.roster_id === oppM.roster_id) : null;
     const oppName = oppRoster ? DH.teamName(data, oppRoster.roster_id) : null;
+    const fresh = (at) => Number.isFinite(at) && at > 0 && Date.now() - at <= STALE;
+    if (!mineRoster || !myM || myM.starters?.length !== slots.length || myM.starters_points?.length !== slots.length ||
+      !fresh(cache.get(mkey)?.at) || !fresh(wk.scheduleAt) || !fresh(wk.statsAt) || !wk.schedule?.length) {
+      return '<p class="muted">Waiting for current starters, games, or box scores. No Lock-In advice until the feeds are current.</p>' +
+        '<button type="button" class="more" data-lockin-refresh>Refresh Sleeper data</button>';
+    }
     const store = lockStore(ctx, season, week);
     // A marked lock whose player has left the roster no longer applies.
     const marked = Object.fromEntries(Object.entries(store.slots).filter(([, l]) => mineRoster.players.map(String).includes(String(l.pid))));
@@ -171,6 +172,7 @@
     const them = oppRoster ? side(oppRoster, oppM, {}, { cushion: 0, goal: "points" }) : null;
     const me = side(mineRoster, myM, marked, { goal: sp.goal || "win", oppTotals: them ? them.plan.projected.totals : null });
     const P = me.plan, locks = me.locks;
+    const unknownSlots = new Set(me.uncertain.map(u => u.slot));
 
     // ---- Pieces
     const chip = (g, mark) => {
@@ -180,6 +182,15 @@
       return `<span class="gchip${g.date === today ? " today" : ""}">${g.date === today ? "Today" : dayName(g.date)} ${where}</span>`;
     };
     const who = (id) => `<span class="pname"><strong>${esc(pname(id))}</strong> ${sp.chips(sp.groupsOf(id))}${injury(id) ? ` <span class="tag inj">${esc(injury(id))}</span>` : ""}</span>`;
+    const lockSummary = `<p class="small"><strong>${me.auto} inferred from Sleeper · ${Object.keys(locks).length - me.auto} recorded by you · ${me.uncertain.length} unverified</strong></p>`;
+    const record = (slot, id, points, date) => `<button type="button" class="more small-btn" data-lockin="${slot}"
+      data-pid="${esc(id)}" data-pts="${points}" data-date="${esc(date)}" title="Record a lock you already made in Sleeper">Record lock</button>`;
+    const uncertainList = me.uncertain.length ? `<ul class="notes">${me.uncertain.map(u => `<li>${who(u.pid)}
+      · ${esc(DH.fmt.slot(slots[u.slot]))} · ${f1(u.points)} posted · <strong>Check lock in Sleeper</strong>
+      ${!ctx.teamGuessed && u.game ? record(u.slot, u.pid, u.points, u.game.date) : ""}</li>`).join("")}</ul>` : "";
+    const lockState = `<section class="card section nba-lock-status"><h2>Lock status</h2>${lockSummary}
+      <p class="small muted">Sleeper sends starter points, not a lock flag. A posted score can still be open. Record a lock only after confirming it in Sleeper. This does not change your Sleeper lineup.</p>
+      ${uncertainList}<button type="button" class="more" data-lockin-refresh>Refresh Sleeper data</button></section>`;
     const left = (info) => (info.upcoming.length ? info.upcoming.map((g) => `${g.date === today ? "today" : dayName(g.date)} ${g.home ? "vs" : "@"} ${esc(g.opp)}`).join(", ") : "none");
 
     // Scoreboard
@@ -187,10 +198,10 @@
     const nLocked = Object.keys(locks).length;
     const board = `<section class="card section scoreboard">
       <div class="section-head"><h2>Week ${week}${oppName ? ` · vs ${esc(oppName)}` : ""}</h2>
-        <p>Lock-In scoring: each starting slot counts one game this week. You lock a starter's game after it ends, before his next one tips off; a slot left open counts its last game, even a zero. Confirmed locks are inferred from Sleeper when the scores distinguish them; mark your locks here to avoid ambiguity. Projected finals assume both teams lock well from here.</p></div>
+        <p>Lock-In scoring: each starting slot counts one game this week. You lock a starter's game after it ends, before his next one tips off; a slot left open counts its last game, even a zero. Projected finals assume unverified slots are open and both teams lock well from here.</p></div>
       <div class="sb-row">
         <div class="sb-side"><span class="eyebrow">You · projected</span><span class="big">${f1(P.projected.total)}</span>
-          <span class="small muted">${nLocked} of ${slots.length} slots locked (${f1(P.lockedPts)})${myM && myM.points ? ` · Sleeper: ${f1(myM.points)}` : ""}</span></div>
+          <span class="small muted">${nLocked} of ${slots.length} locks identified (${f1(P.lockedPts)})${myM && myM.points ? ` · Sleeper: ${f1(myM.points)}` : ""}</span></div>
         ${them ? `<div class="sb-mid"><span class="eyebrow">Win chance</span><span class="big">${pct(wp)}</span>
           <div class="wp" role="img" aria-label="Win chance ${pct(wp)}"><i style="width:${(wp * 100).toFixed(0)}%"></i></div></div>
         <div class="sb-side right"><span class="eyebrow">${esc(oppName)} · projected</span><span class="big">${f1(them.plan.projected.total)}</span>
@@ -205,19 +216,29 @@
     const lockNow = P.decisions.filter((d) => d.rec === "lock");
     const holdNow = P.decisions.filter((d) => d.rec === "hold");
     const ins = T.startNow.filter((x) => !x.already);
-    const outs = curOpen.filter((id) => !placedToday.has(id) && !lockNow.some((d) => d.pid === id));
-    const lockBtn = (d) => `<button type="button" class="more small-btn" data-lockin="${d.lockSlot}" data-pid="${esc(d.pid)}" data-pts="${d.x}" data-date="${esc(d.game.date)}" title="Record a lock you already made in Sleeper">Record lock</button>`;
+    // No standalone bench advice. Only move a starter if the plan puts someone else in his slot.
+    const outs = curOpen.filter((id) => {
+      const i = me.starters.indexOf(id);
+      return T.lineup[i] && !placedToday.has(id) && !lockNow.some(d => d.pid === id);
+    });
+    const live = id => me.ps[id]?.games.some(g => g.state === "live");
+    const waitForLive = ins.some(x => live(me.starters[x.slot]) || live(x.pid)) ||
+      outs.some(live) || lockNow.some(d => live(d.swapWith));
+    const reordered = lockNow.some(d => d.moveFrom != null);
+    const lineupConditional = (ins.length > 0 || outs.length > 0 || reordered) && me.uncertain.length > 0;
+    const prelim = `<p class="small muted"><strong>Check Sleeper first.</strong> This plan assumes unverified slots are open.</p>`;
+    const waitNote = '<p class="small muted">A player affected by this plan is in a live game. No lineup moves shown until it ends.</p>';
     const todo = [];
     const moveNote = (d) => d.moveFrom == null || slots[d.moveFrom] === slots[d.lockSlot] ? "" : ` <span class="small"><strong>Move him from ${esc(DH.fmt.slot(slots[d.moveFrom]))} to ${esc(DH.fmt.slot(slots[d.lockSlot]))} first</strong>, then lock, so ${esc(DH.fmt.slot(slots[d.moveFrom]))} stays open.</span>`;
-    for (const d of lockNow) todo.push(`<li class="todo todo-lock"><span class="rec rec-lock">Lock</span><span class="todo-body">${who(d.pid)} <span class="small muted">${esc(DH.fmt.slot(slots[d.lockSlot]))}</span>
-      <span class="small">${f1(d.x)}${d.why === "last" ? " · no games left" : ` vs target ${f1(d.target)}`}</span> <span class="small muted">Lock in Sleeper before changing the lineup.</span>${moveNote(d)}</span>${lockBtn(d)}</li>`);
-    for (const x of ins) {
+    for (const d of lockNow.filter(d => !waitForLive || d.moveFrom == null)) todo.push(`<li class="todo todo-lock"><span class="rec rec-lock">If open: lock</span><span class="todo-body">${who(d.pid)} <span class="small muted">${esc(DH.fmt.slot(slots[d.lockSlot]))}</span>
+      <span class="small">${f1(d.x)}${d.why === "last" ? " · no games left" : ` vs target ${f1(d.target)}`}</span> <span class="small muted">Lock in Sleeper before changing the lineup.</span>${moveNote(d)}</span></li>`);
+    for (const x of (waitForLive ? [] : ins)) {
       const from = me.ps[x.pid].slot == null ? "from the bench" : `from ${esc(DH.fmt.slot(slots[me.ps[x.pid].slot]))}`;
       const g = P.info[x.pid].todayGame;
       todo.push(`<li class="todo"><span class="rec rec-start">Start</span><span class="todo-body">${who(x.pid)} <span class="small muted">at ${esc(DH.fmt.slot(slots[x.slot]))}, ${from}</span>
         <span class="small">${g.home ? "vs" : "@"} ${esc(g.opp)} today · set before tipoff</span></span></li>`);
     }
-    for (const id of outs) {
+    for (const id of (waitForLive ? [] : outs)) {
       const d = holdNow.find((x) => x.pid === id);
       const plays = P.info[id] && P.info[id].todayGame;
       const tn = T.tonight[id];
@@ -245,22 +266,19 @@
       return DH.privateDecisionPanel(ctx, decisions.length ? { sport: "nba", season, week, checkedAt, decisions } : null);
     };
     if (sp.compact) {
-      const withinWindow = (at) => Number.isFinite(at) && Date.now() - at <= STALE;
-      if (!myM || !Array.isArray(myM.starters) || !withinWindow(cache.get(mkey)?.at) ||
-        !withinWindow(wk.scheduleAt) || !withinWindow(wk.statsAt) || !(wk.schedule || []).length) {
-        return '<p class="muted">Waiting for current starters, games, or box scores. Review Lock-In in the full matchup.</p>';
-      }
-      if (!todo.length) return "<p>No lineup or Lock-In change recommended right now.</p>" + log();
-      return `<ol class="todos action-locks">${todo.slice(0, 3).join("")}</ol>
-        <p class="small muted">${todo.length > 3 ? `${todo.length - 3} more in the full matchup. ` : ""}Follow the listed order in Sleeper. Confirm any Lock-In cutoff there.</p>` + log();
+      const head = lockSummary + (lineupConditional ? prelim : "") + (waitForLive ? waitNote : "");
+      if (!todo.length) return head + (waitForLive ? "" : "<p>No lineup or Lock-In change recommended right now.</p>") + log();
+      return head + `<ol class="todos action-locks">${todo.slice(0, 3).join("")}</ol>
+        <p class="small muted">${todo.length > 3 ? `${todo.length - 3} more in the full matchup. ` : ""}Open Lineup for slot-by-slot lock status.</p>` + log();
     }
     const checklist = `<section class="card section checklist"><div class="section-head"><h2>Today's checklist · ${dayName(today)}</h2>
         <p>Do these in Sleeper, in this order: locks first, then lineup moves. A starter's lock target is the score where locking him now ${P.goal === "win" ? "wins this matchup at least as often as holding his slot open (when the matchup isn't already decided either way; then it's the score worth the most points)" : "is worth as many points to your week as holding his slot open"}${sp.cushion ? `; you lock anything within ${f1(sp.cushion)} points of it` : ""}. Targets are recalculated each time you open this page, as games finish and slots fill.</p></div>
-      ${todo.length ? `<ol class="todos">${todo.join("")}</ol>` : '<div class="empty">Nothing to do right now: no locks to make, and your lineup already has everyone who plays today.</div>'}
+      ${lineupConditional ? prelim : ""}${waitForLive ? waitNote : ""}
+      ${todo.length ? `<ol class="todos">${todo.join("")}</ol>` : waitForLive ? "" : '<div class="empty">No lineup change recommended right now.</div>'}
       ${T.benchPlaying.length ? `<p class="small muted">Also playing today, with no open slot: ${T.benchPlaying.map((id) => esc(pname(id))).join(", ")}.</p>` : ""}</section>`;
 
     // Lock or hold
-    const decisions = P.decisions.map((d) => {
+    const decisions = P.decisions.filter(d => !waitForLive || d.moveFrom == null).map((d) => {
       const info = P.info[d.pid];
       const g = d.game;
       const why = d.why === "last" ? "No games left this week, so this is his score either way. Lock it so a later lineup move can't replace it."
@@ -275,12 +293,12 @@
           <div class="dec-text"><div>${who(d.pid)} <span class="muted small">${esc(DH.fmt.slot(slots[d.slot]))}</span></div>
           <div class="small">Scored <strong>${f1(d.x)}</strong>${d.why === "last" ? "" : ` (lock target ${f1(d.target)})`} ${dayName(g.date)} ${g.home ? "vs" : "@"} ${esc(g.opp)} · games left: ${left(info)}${d.left ? ` · ${pct(d.pBeat)} chance a later game beats it` : ""}</div>
           <div class="small muted">${why}${d.rec === "lock" && d.moveFrom != null ? ` Lock him at ${esc(DH.fmt.slot(slots[d.lockSlot]))}, not ${esc(DH.fmt.slot(slots[d.moveFrom]))}: ${esc(DH.fmt.slot(slots[d.moveFrom]))} can take more of your players.` : ""}</div></div></div>
-        <button type="button" class="more" data-lockin="${d.rec === "lock" ? d.lockSlot : d.slot}" data-pid="${esc(d.pid)}" data-pts="${d.x}" data-date="${esc(g.date)}" title="Record a lock you already made in Sleeper">Record lock</button>
+        <span class="small muted">Only if open in Sleeper</span>
       </li>`;
     }).join("");
     const benchScored = Object.values(P.info).filter((i) => i.candidate && (i.slot == null)).map((i) => i.pid);
     const lockSec = `<details class="section fold"${P.decisions.length ? "" : " hidden"}><summary><h2>Why: the lock calls in detail</h2></summary>
-        <p class="small muted">Starters with a finished game you can still lock. The odds come from his last ${window.LockIn.DEFAULTS.nHist} games, adjusted for each remaining matchup's projection and his injury status; the call also weighs what your other players could still put in that slot. Tap Record lock only after you lock him in Sleeper.</p>
+        <p class="small muted">Starters with a finished game you can still lock. The odds come from his last ${window.LockIn.DEFAULTS.nHist} games, adjusted for each remaining matchup's projection and his injury status; the call also weighs what your other players could still put in that slot. Check Lock status before moving or locking a player.</p>
       ${decisions ? `<ol class="decisions">${decisions}</ol>` : '<div class="empty">Nothing to decide right now: none of your starters has a finished game waiting.</div>'}
       ${benchScored.length ? `<p class="small muted">Played on your bench, so it can't be locked: ${benchScored.map((id) => esc(pname(id))).join(", ")}.</p>` : ""}</details>`;
 
@@ -298,19 +316,20 @@
     }).join("");
     const todaySec = `<section class="section"><div class="section-head"><h2>Today's lineup · ${dayName(today)}</h2>
         <p>After the locks, every open slot should have someone playing today: a game only counts if he started it. When more of your players play today than you have open slots, the ones whose game today could matter most get the slots. "Lock tonight if" is his target for tonight's game (check back after it and lock if he reached it); "adds" is what starting him tonight is worth to your week, which is how tonight's slots are handed out.</p></div>
-      ${P.openIdx.length ? `<div class="table-wrap"><table class="lineups rtable"><thead><tr><th>Slot</th><th>Start today</th><th>Game</th><th>Lock tonight if</th></tr></thead><tbody>${todayRows}</tbody></table></div>
+      ${waitForLive ? waitNote : lineupConditional ? prelim : ""}
+      ${waitForLive ? "" : P.openIdx.length ? `<div class="table-wrap"><table class="lineups rtable"><thead><tr><th>Slot</th><th>Start today</th><th>Game</th><th>Lock tonight if</th></tr></thead><tbody>${todayRows}</tbody></table></div>
 `
         : '<div class="empty">Every slot is locked in for the week.</div>'}</section>`;
 
     // Slots and bench, this week
     const slotRows = slots.map((s, i) => {
       const l = locks[i];
-      if (l) return `<tr class="locked-row"><td class="slot">${esc(DH.fmt.slot(s))}</td><td class="c-who">${who(String(l.pid))} <span class="tag fit">Locked in</span>${l.auto ? ' <span class="small muted">per Sleeper</span>' : ""}</td>
+      if (l) return `<tr class="locked-row"><td class="slot">${esc(DH.fmt.slot(s))}</td><td class="c-who">${who(String(l.pid))} <span class="tag fit">Locked in</span> <span class="small muted">${l.auto ? "Inferred from scores" : "Recorded by you"}</span></td>
         <td class="small c-game">${dayName(l.date)}: <b>${f1(Number(l.pts))}</b></td><td class="num c-val"><b>${f1(Number(l.pts))}</b></td>
         <td class="c-act">${l.auto ? "" : `<button type="button" class="linklike small" data-unlockin="${i}">Undo</button>`}</td></tr>`;
       const id = me.starters[i];
       const info = id && P.info[id];
-      return `<tr><td class="slot">${esc(DH.fmt.slot(s))}</td><td class="c-who">${id ? who(id) : '<span class="muted">Empty</span>'}</td>
+      return `<tr><td class="slot">${esc(DH.fmt.slot(s))}</td><td class="c-who">${id ? who(id) : '<span class="muted">Empty</span>'}${unknownSlots.has(i) ? ' <span class="tag warn">Lock unverified</span>' : ""}</td>
         <td class="c-game">${info ? info.games.map((g) => chip(g, info.candidate === g)).join(" ") || '<span class="muted small">No games</span>' : ""}</td>
         <td class="num c-val"><span class="rt-label">Value </span>${info ? f1(info.value) : "–"}</td><td class="c-act"></td></tr>`;
     }).join("");
@@ -333,7 +352,7 @@
     if (!G) notes.push("Recent games didn't load, so the odds lean on projections only.");
     if (!wk.stats) notes.push("This week's box scores didn't load from Sleeper; finished games may be missing. Try Refresh.");
 
-    return `${board}${checklist}${log()}${todaySec}${lockSec}${slotSec}
+    return `${lockState}${board}${checklist}${log()}${todaySec}${lockSec}${slotSec}
       ${notes.length ? `<section class="section"><div class="section-head"><h2>Before games lock</h2></div><ul class="notes">${notes.map((n) => `<li>${n}</li>`).join("")}</ul></section>` : ""}
       <p class="small muted">Games and box scores: Sleeper, live (loaded ${new Date(wk.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}). <button type="button" class="linklike" data-lockin-refresh>Refresh</button>.
       Recent games and projections refresh twice a day. Lock-In format details: <a href="https://support.sleeper.com/en/articles/4644860-league-formats-game-modes" target="_blank" rel="noopener">Sleeper help</a>.</p>`;
@@ -341,14 +360,15 @@
 
   document.addEventListener("click", (e) => {
     const b = e.target.closest && e.target.closest("[data-lockin], [data-unlockin], [data-lockin-refresh]");
-    if (!b || !current) return;
+    if (!b || !current || !current.el?.contains(b)) return;
     const proj = window.PROJ_NBA, ctx = current;
-    const season = Number(proj.season), week = Number((ctx.data.state && ctx.data.state.week) || proj.week);
+    const season = Number(ctx.data.state?.season || proj.season), week = Number(ctx.data.state?.week || proj.week);
     const store = lockStore(ctx, season, week);
     if (b.hasAttribute("data-lockin-refresh")) {
-      const m = cache.get(`lockin-m:${ctx.id}:${week}`); if (m) m.at = 0;
+      const m = cache.get(`lockin-m:${ctx.id}:${season}:${week}`); if (m) m.at = 0;
       weekData(season, week, ctx.rerender, true); ctx.rerender(); return;
     }
+    if (ctx.teamGuessed) return;
     if (b.dataset.lockin != null) store.set(b.dataset.lockin, { pid: b.dataset.pid, pts: Number(b.dataset.pts), date: b.dataset.date });
     else store.set(b.dataset.unlockin, null);
     ctx.rerender();

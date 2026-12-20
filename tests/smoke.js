@@ -275,13 +275,13 @@ for (const home of window.HOME_LEAGUES) {
   const games = {
     a: [g("2026-10-27", "done", 41.2), g("2026-10-29", "done", 22.0)],      // counts Tuesday after Thursday: locked
     b: [g("2026-10-27", "done", 30.5), g("2026-10-30", "upcoming")],        // latest game, next not started: can't tell
-    c: [g("2026-10-27", "done", 18.0), g("2026-10-29", "live", 9.0)],       // earlier game while his next is on: locked
+    c: [g("2026-10-27", "done", 18.0), g("2026-10-29", "live", 9.0)],       // live feeds can lag: not proof
     d: [g("2026-10-27", "done", 25.0), g("2026-10-29", "done", 31.0)],      // counts his latest: not provably locked
   };
   const found = LockIn.detectLocks(["a", "b", "c", "d", null], [41.2, 30.5, 18.0, 31.0, 0], (id) => games[id]);
   test("lock-in: locks are read from Sleeper's slot points", () => {
-    assert.deepStrictEqual(Object.keys(found).sort(), ["0", "2"]);
-    assert.strictEqual(found[0].pts, 41.2); assert.strictEqual(found[2].date, "2026-10-27");
+    assert.deepStrictEqual(Object.keys(found).sort(), ["0"]);
+    assert.strictEqual(found[0].pts, 41.2); assert.strictEqual(found[0].date, "2026-10-27");
   });
   test("lock-in: a player with no games left can give up his slot", () => {
     const plan = LockIn.plan({ slots: ["G"], fits: () => true, today: "2026-11-01", players: {

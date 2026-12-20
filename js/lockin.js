@@ -367,8 +367,8 @@
   }
 
   /**
-   * Locks Sleeper's matchup data reveals. A slot still counting one of its player's earlier games after a
-   * later game of his has started can only be locked. starters: pid per slot; points: Sleeper's
+   * Infer a lock when Sleeper still credits a unique older game after a later played game finishes.
+   * A running score and the matchup feed can lag each other; do not infer from a live game alone. starters: pid per slot; points: Sleeper's
    * starters_points; gamesOf(pid): his games this week in order, as in plan(). -> { slot: { pid, pts, date } }
    */
   // Sleeper credits a completed game only if the player was started for it.
@@ -390,13 +390,34 @@
       // If a newer completed game earned the same points, the snapshot does not prove a lock.
       if (matches.length !== 1) return;
       const g = matches[0], later = games.slice(games.indexOf(g) + 1);
-      // During the next live game, matching running points alone is also ambiguous.
-      if (later.some(x => x.state === "done" || (x.state === "live" && Number.isFinite(x.pts) && Math.abs(x.pts - points[i]) >= 0.15))) out[i] = { pid: id, pts: g.pts, date: g.date, auto: true };
+      // A DNP or live feed does not distinguish the last credited score changing from it being locked.
+      if (later.some(x => x.state === "done" && !x.dnp && Number.isFinite(x.pts) && Math.abs(x.pts - points[i]) >= 0.15))
+        out[i] = { pid: id, pts: g.pts, date: g.date, auto: true };
     });
     return out;
   }
 
-  const api = { plan, detectLocks, creditedGame, gameDist, holdValue, beatChance, expected, PLAYS, DEFAULTS };
+  function lockEvidence(starters, points, gamesOf, marked = {}) {
+    const inferred = detectLocks(starters, points, gamesOf);
+    const locks = { ...inferred }, uncertain = [];
+    starters.forEach((id, i) => {
+      if (!id || locks[i]) return;
+      const games = gamesOf(id) || [];
+      const pts = points[i], local = marked[i];
+      const matching = games.filter(g => g.state === "done" && !g.dnp && Number.isFinite(g.pts) &&
+        Number.isFinite(pts) && Math.abs(g.pts - pts) < 0.15);
+      // A user mark never applies to a different current slot occupant or a different credited score.
+      if (local && String(local.pid) === String(id) && Number.isFinite(local.pts) &&
+        Number.isFinite(pts) && Math.abs(local.pts - pts) < 0.15) {
+        locks[i] = local;
+      } else if ((Number.isFinite(pts) && pts !== 0) || matching.length) {
+        uncertain.push({ slot: i, pid: id, points: pts, game: matching.length === 1 ? matching[0] : null });
+      }
+    });
+    return { locks, inferred, uncertain };
+  }
+
+  const api = { plan, detectLocks, lockEvidence, creditedGame, gameDist, holdValue, beatChance, expected, PLAYS, DEFAULTS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.LockIn = api;
 })(typeof window !== "undefined" ? window : globalThis);

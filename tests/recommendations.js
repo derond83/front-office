@@ -48,6 +48,27 @@ const injured = LockIn.plan({ ...lockInput, players: { A: { slot: 0, injury: "IR
 assert.deepEqual(injured.info.A.means, [0, 0], "an IR tag cannot imply a return by game two");
 assert.equal(injured.today.startNow.length, 0, "do not recommend a confirmed out player");
 
+// The public matchup contains slot points, not a lock flag. A uniquely credited older game
+// can establish a lock after a different later game completes, but live lag and DNP cannot.
+{
+  const g = (state, date, pts, dnp = false) => ({ state, date, pts, dnp });
+  const old = g("done", "2026-12-14", 45.1);
+  const later = g("done", "2026-12-17", 33.5);
+  const live = g("live", "2026-12-17", 9);
+  const dnp = g("done", "2026-12-17", 0, true);
+  const duplicate = g("done", "2026-12-17", 45.1);
+  const map = { a: [old, later], b: [old, live], c: [old, dnp], d: [old, duplicate], e: [old] };
+  const ids = Object.keys(map), points = ids.map(() => 45.1);
+  const run = marks => LockIn.lockEvidence(ids, points, id => map[id], marks);
+  assert.deepEqual(Object.keys(run().inferred), ["0"]);
+  assert.deepEqual(run().uncertain.map(x => x.pid), ["b","c","d","e"]);
+  assert.equal(run().uncertain.find(x => x.pid === "d").game, null);
+  const result = run({ 1: { pid: "x", pts: 45.1 }, 2: { pid: "c", pts: 22 }, 4: { pid: "e", pts: 45.1, date: old.date } });
+  assert.deepEqual(Object.keys(result.locks), ["0", "4"]);
+  assert.equal(result.locks[4].auto, undefined);
+  assert.deepEqual(result.uncertain.map(x => x.pid), ["b","c","d"]);
+}
+
 const box = vm.createContext({ console });
 box.window = box; box.TradeEngine = { suggest: o => { box.trade = o; return []; } };
 for (const f of ["js/draft.js", "nba/analysis.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, "..", f), "utf8"), box);

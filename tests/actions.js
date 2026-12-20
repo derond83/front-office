@@ -144,7 +144,10 @@ async function run() {
   const team = players[pid].team;
   const schedule = [{ game_id: "g1", week: gameWeek, date: today, status: "pre_game", home: { team }, away: { team: "OTHER" } }];
   env.fetch = async (url) => ({ ok: true, json: async () => url.includes("/schedule/") ? schedule : [] });
-  env.DH.sleeper = { get: async () => snap.matchups.teams };
+  const slots = snap.league.roster_positions.filter(x => !["BN", "IR", "TAXI"].includes(x));
+  const starters = slots.map((_, i) => snap.rosters[0].starters[i] || "0");
+  const fixture = { roster_id: snap.rosters[0].roster_id, starters, starters_points: slots.map(() => 0), points: 0 };
+  env.DH.sleeper = { get: async () => [fixture] };
   const lockCtx = { id: nba.id, data: { ...snap, players, league: { ...snap.league, status: "in_season" } }, entry: nba,
     rosterId: snap.rosters[0].roster_id, tab: "today", source: "live", store: { get: (k, d) => d, set() {} }, rerender() {} };
   const lockEl = { innerHTML: "" };
@@ -153,7 +156,7 @@ async function run() {
     await new Promise((resolve) => setImmediate(resolve));
   }
   assert.match(lockEl.innerHTML, /Start \/ sit \/ lock/);
-  assert.match(lockEl.innerHTML, /action-locks|No lineup or Lock-In change/);
+  assert.match(lockEl.innerHTML, /inferred from Sleeper/);
   assert.doesNotMatch(lockEl.innerHTML, /Waiting for current starters/);
   const later = Date.now() + 6 * 60_000;
   env.Date = class extends Date { static now() { return later; } };

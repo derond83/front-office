@@ -37,6 +37,7 @@
    *   value(id)          market value (the scale trades are judged on)
    *   strength(ids)      total starter strength of a roster, in the same units as value
    *   groupStrength(ids) { group: strength }      for explaining where a roster improves
+   *   backupStrength(ids) optional separate, legal backup assignment on the same value scale
    *   needs(ids)         { group: 0..1 }          positional need
    *   groupsOf(id)       positions a player counts at
    *   tradeable(id)      can this player be in a trade at all
@@ -73,7 +74,7 @@
       const vals = ids.filter((id) => o.groupsOf(id).includes(g)).map(o.value).sort((a, b) => b - a);
       return s + (vals[Math.ceil((o.starters || {})[g] || 0)] || 0);
     }, 0);
-    const myStrength = (ids) => o.strength(ids) + cfg.depthWeight * backups(ids);
+    const myStrength = (ids) => o.strength(ids) + cfg.depthWeight * (o.backupStrength || backups)(ids);
     const starts = (ids, id) => o.strength(ids) - o.strength(ids.filter((x) => x !== id)) > 1e-9;
     // What a player is worth to you on a given roster: full value, or a discount if he's surplus there.
     const worth = (id, ids) => {
@@ -94,7 +95,7 @@
       return { changes };
     }
 
-    const myBase = myStrength(o.me.active), myGroups = o.groupStrength(o.me.active);
+    const myStarterBase = o.strength(o.me.active), myBase = myStrength(o.me.active), myGroups = o.groupStrength(o.me.active);
     const myGive = pool(o.me.active, o.offerable);
     const found = [];
 
@@ -148,7 +149,8 @@
         const diff = (a, b) => Object.keys(a).map((g) => [g, a[g] - (b[g] || 0)]).filter(([, d]) => Math.abs(d) > 1e-9);
         found.push({
           partner: partner.id, give, get,
-          myGain, theirGain, myValue, theirValue, score: myScore + cfg.appeal * Math.max(0, theirScore),
+          myGain, myStarterGain: o.strength(mine.ids) - myStarterBase, theirGain, myValue,
+          myMarketDelta: raw(get) - raw(give) - raw(mine.dropped), theirValue, score: myScore + cfg.appeal * Math.max(0, theirScore),
           fairness: iGet / (eGive || 1), // > 1: you get more market value than you give (after any drop you'd make)
           fills,
           myChanges: diff(afterMine, myGroups), theirChanges: diff(afterTheirs, theirGroups),

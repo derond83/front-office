@@ -311,11 +311,13 @@
     // source has one (Dynasty Daddy doesn't; its base values are used).
     const table = (s, kind, key) => ((s[kind] || {})[key]) || null;
     const offValue = (pid, s) => {
-      const base = (table(s, "dynasty", format.base) || {})[pid] || [0, 0];
+      const base = table(s, "dynasty", format.base)?.[pid];
       const tep = format.tep ? table(s, "dynasty", format.key) : null;
-      const dyn = tep && tep[pid] != null ? tep[pid] : base[0];
-      const r = (table(s, "redraft", format.base) || {})[pid] || [0, 0];
-      return { value: (1 - cfg.winNow) * dyn + cfg.winNow * r[0], dynasty: dyn, redraft: r[0], trend: base[1] };
+      const dynasty = tep?.[pid] ?? base?.[0] ?? null;
+      const redraft = table(s, "redraft", format.base)?.[pid]?.[0] ?? null;
+      const value = dynasty == null || redraft == null ? (dynasty ?? redraft ?? 0) :
+        (1 - cfg.winNow) * dynasty + cfg.winNow * redraft;
+      return { value, dynasty, redraft, trend: base?.[1] || 0 };
     };
     const hasTep = (s) => !format.tep || !!table(s, "dynasty", format.key);
 
@@ -498,7 +500,15 @@
         if (drop && !drop.domain) continue; // kickers / team defenses: nothing values them
         let kind;
         if (!drop) kind = "open";
-        else if (fixes > 0) kind = "balance";                  // fixes a position or the IDP/offense split
+        else if (fixes > 0) {
+          // A depth target can't justify burning a materially more valuable asset.
+          // Across domains, compare share of a typical starter; within offense also
+          // protect known dynasty value, even with the win-now slider turned up.
+          if (add.norm + 1e-9 < drop.norm ||
+              (drop.domain === "off" && drop.dynasty > 0 &&
+                (add.domain !== "off" || add.dynasty == null || add.dynasty < drop.dynasty))) continue;
+          kind = "balance";
+        }
         else if (drop.domain !== add.domain) continue;          // otherwise offense and IDP never trade spots
         else if (ratioOk(add, drop)) kind = "upgrade";
         else continue;
@@ -567,12 +577,12 @@
     const trades = Trades && cfg.trades !== false ? Trades.suggest({
       me: { id: me.roster.roster_id, active: offIds(me.active), limit: offLimit(me) },
       partners: teams.filter((t) => t !== me).map((t) => ({ id: t.roster.roster_id, active: offIds(t.active), limit: Math.max(offIds(t.active).length, maxActive - idpCount(t.active)) })),
-      value: (id) => info[id].value,
+      value: (id) => info[id].dynasty ?? 0,
       strength: offStrength,
       groupStrength: (ids) => Object.fromEntries(OFFENSE.map((g) => [g, strength(ids, g)])),
       needs: needsFor,
       groupsOf: (id) => info[id].groups,
-      tradeable: (id) => info[id].value > 0 && !UNAVAILABLE.has(info[id].injury),
+      tradeable: (id) => info[id].dynasty > 0 && !UNAVAILABLE.has(info[id].injury),
       offerable: (id) => !locked.has(id),
       targets: Object.fromEntries(OFFENSE.map((g) => [g, target(g)])),
       starters: Object.fromEntries(OFFENSE.map((g) => [g, startersPer[g]])),

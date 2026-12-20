@@ -1,0 +1,97 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const Lineup = require("../js/lineup");
+const LockIn = require("../js/lockin");
+const NFL = require("../nfl/analysis");
+
+const fits = (id, slot) => id.startsWith(slot) || slot === "UTIL";
+const scores = { QB_fixed: 12, QB_bench: 18, WR_set: 15, WR_bench: 27, WR_played: 80 };
+const mine = { active: Object.keys(scores), starters: ["QB_fixed", "WR_set"] };
+const input = { slots: ["QB", "WR"], mine, fits, pts: id => scores[id], spread: () => 1 };
+const locked = Lineup.matchup({ ...input, canMove: id => !["QB_fixed", "WR_played"].includes(id) });
+assert.deepEqual(locked.me.best, ["QB_fixed", "WR_bench"], "cannot replace a kicked-off starter or insert a kicked-off bench player");
+assert.equal(locked.me.bestTotal - locked.me.currentTotal, 12);
+assert.deepEqual(locked.changes, [{ start: "WR_bench", slot: "WR", index: 1, sit: "WR_set" }]);
+const open = Lineup.matchup({ ...input, canMove: id => id !== "WR_played" });
+assert.deepEqual(open.changes.map(c => [c.start, c.sit]), [["QB_bench", "QB_fixed"], ["WR_bench", "WR_set"]]);
+
+const event = (teams, state = "pre") => ({ week: { number: 15 }, season: { year: 2026, type: 2 },
+  date: "2026-12-19T21:00:00Z", status: { type: { state, completed: state === "post" } },
+  competitions: [{ competitors: teams.map(abbreviation => ({ team: { abbreviation } })) }] });
+const schedule = Lineup.nflSchedule({ events: [event(["WSH", "LAR"], "post"), event(["JAX", "KC"])] }, 2026, 15);
+assert.ok(schedule.get("WAS").final);
+assert.ok(schedule.get(Lineup.teamCode("LA")).started);
+assert.ok(!schedule.get(Lineup.teamCode("JAC")).started);
+assert.equal(Lineup.nflSchedule({ events: [event(["WSH", "KC"])] }, 2026, 16), null);
+assert.equal(Lineup.nflSchedule({ events: [event(["WSH", "KC"]), event(["WAS", "JAX"])] }, 2026, 15), null);
+
+const done = { date: "2026-12-18", state: "done", pts: 60 };
+const upcoming = { date: "2026-12-19", state: "upcoming", proj: 10 };
+const lockInput = { slots: ["UTIL"], fits, today: upcoming.date, locks: {}, players: {
+  A: { slot: 0, hist: [10, 10, 10, 10], games: [upcoming] },
+  B: { slot: null, hist: [60, 60, 60, 60], games: [{ ...done, lineupEligible: true }] }
+}};
+const plan = LockIn.plan(lockInput);
+assert.ok(plan.projected.total > 8 && plan.projected.total <= 10, "completed bench scores never enter future simulations");
+assert.equal(plan.decisions.length, 0);
+const unproven = LockIn.plan({ ...lockInput, players: { A: { slot: 0, games: [done] } } });
+assert.equal(unproven.projected.total, 0);
+assert.equal(unproven.decisions.length, 0);
+assert.equal(LockIn.creditedGame([done], 0), null);
+assert.equal(LockIn.creditedGame([done], 60), done);
+assert.equal(LockIn.creditedGame([done, { state: "live" }], 60), null);
+const injured = LockIn.plan({ ...lockInput, players: { A: { slot: 0, injury: "IR", hist: [40, 40, 40, 40],
+  games: [{ ...upcoming, proj: 40 }, { ...upcoming, date: "2026-12-20", proj: 40 }] } } });
+assert.deepEqual(injured.info.A.means, [0, 0], "an IR tag cannot imply a return by game two");
+assert.equal(injured.today.startNow.length, 0, "do not recommend a confirmed out player");
+
+const box = vm.createContext({ console });
+box.window = box; box.TradeEngine = { suggest: o => { box.trade = o; return []; } };
+for (const f of ["js/draft.js", "nba/analysis.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, "..", f), "utf8"), box);
+const names = { dual: "Sample Dual", guard: "Sample Guard", forward: "Sample Forward", utility: "Sample Utility" };
+const pos = { dual: ["SG", "SF"], guard: ["SG"], forward: ["SF"], utility: ["C"] };
+const players = Object.fromEntries(Object.keys(pos).map(id => [id, { full_name: names[id], fantasy_positions: pos[id] }]));
+const ranks = Object.keys(pos).map((id, i) => ({ name: names[id], rank: i + 1 }));
+box.WaiverAnalysis.analyze({ league: { roster_positions: ["G", "F", "UTIL", "BN"] }, rosters: [
+  { roster_id: 1, players: ["dual", "utility"] }, { roster_id: 2, players: ["guard", "forward"] }
+], players }, ranks, 1, {});
+assert.equal(box.trade.strength(["dual"]), 10000, "one dual-eligible player starts once");
+assert.equal(box.trade.strength(["utility"]), box.trade.value("utility"), "a UTIL contribution is not discarded");
+const legal = ["dual", "guard", "forward", "utility"];
+assert.ok(Math.abs(box.trade.strength(legal) - legal.slice(0, 3).reduce((sum, p) => sum + box.trade.value(p), 0)) < 1e-8);
+assert.equal(box.trade.backupStrength(["dual"]), 0, "a starter can't also be a backup");
+
+// The fast trade matcher should agree with the established exact optimizer
+// across lineups that require reassignment of a flexible first pick.
+const NBA = require("../nba/analysis");
+let seed = 314159;
+const rand = n => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 12) % n;
+for (let trial = 0; trial < 200; trial++) {
+  const ids = Array.from({ length: 6 }, (_, i) => "p" + i);
+  const groups = ["G", "F", "C"];
+  const data = Object.fromEntries(ids.map(id => [id, { groups: groups.filter(() => rand(4) > 1), value: rand(10000) }]));
+  const sl = Array.from({ length: 4 }, () => [...groups, "UTIL"][rand(4)]);
+  assert.equal(NBA.marketLineup(ids, data, sl).total, NBA.bestLineup(ids, data, sl).total);
+}
+
+const league = { season: "2026", roster_positions: ["QB", "RB", "BN", "BN"] };
+const samplePlayers = Object.fromEntries(["q1", "q2", "r1", "r2", "otherq"].map(id => [
+  id, { fantasy_positions: [id.includes("q") ? "QB" : "RB"] }
+]));
+const values = { sources: { ktc: {
+  dynasty: { "1qb": { q1: [10000, 0], q2: [9500, 0], r1: [8000, 0], r2: [1000, 0], otherq: [3500, 0] } },
+  redraft: { "1qb": { q1: [6000, 0], r1: [5300, 0], r2: [750, 0] } }
+} } };
+const data = { league, players: samplePlayers, rosters: [{ roster_id: 1, players: ["q1", "q2", "r1", "otherq"] }] };
+const run = opts => NFL.analyze(data, values, null, 1, { trades: false, ...opts });
+assert.equal(run().moves.length, 0, "a depth fix cannot discard a 3500 asset for a 1000 asset");
+assert.equal(run().waivers.find(p => p.id === "r2").drop, null);
+assert.equal(run({ winNow: 1 }).info.q2.redraft, null);
+assert.equal(run({ winNow: 1 }).info.q2.value, 9500, "missing redraft value must not zero a dynasty asset");
+values.sources.ktc.dynasty["1qb"].r2 = [5000, 0];
+assert.equal(run().moves[0].drop.id, "otherq", "still recommend a value-preserving depth fix");
+values.sources.ktc.redraft["1qb"].q2 = [0, 0];
+assert.equal(run({ winNow: 1 }).info.q2.value, 0, "a supplied zero is not a missing estimate");

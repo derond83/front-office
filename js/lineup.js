@@ -69,6 +69,28 @@
     return z > 0 ? 1 - p : p;
   }
 
+  // Normalize the two feeds' team codes at the schedule boundary.
+  const teamCode = (x) => ({ WSH: "WAS", JAC: "JAX", LA: "LAR", WFT: "WAS" })[x] || x;
+  function nflSchedule(payload, season, week, seasonType = 2) {
+    const events = payload?.events;
+    if (!Array.isArray(events) || !events.length) return null;
+    const teams = new Map();
+    for (const e of events) {
+      const start = Date.parse(e.date);
+      const sides = e.competitions?.[0]?.competitors;
+      const status = e.status?.type;
+      if (Number(e.season?.year) !== Number(season) || Number(e.week?.number) !== Number(week) ||
+          Number(e.season?.type) !== seasonType || !Number.isFinite(start) ||
+          !Array.isArray(sides) || sides.length !== 2 || !["pre", "in", "post"].includes(status?.state)) return null;
+      for (const side of sides) {
+        const team = teamCode(side.team?.abbreviation);
+        if (!team || teams.has(team)) return null;
+        teams.set(team, { start, started: status.state !== "pre", final: status.completed === true });
+      }
+    }
+    return teams;
+  }
+
   /**
    * o: { slots, fits(id, slot), pts(id), spread(points) -> standard deviation for one player,
    *      mine: { active, starters }, theirs: { active, starters } | null }
@@ -76,36 +98,39 @@
    */
   function matchup(o) {
     const total = (bySlot) => bySlot.reduce((s, id) => s + (id ? o.pts(id) : 0), 0);
-    const sd = (bySlot) => bySlot.reduce((s, id) => s + (id ? o.spread(o.pts(id)) ** 2 : 0), 0);
+    const sd = (bySlot) => bySlot.reduce((s, id) => s + (id && !o.final?.(id) ? o.spread(o.pts(id)) ** 2 : 0), 0);
     const side = (team) => {
       if (!team) return null;
-      const best = optimize(o.slots, team.active, o.fits, o.pts);
       const current = o.slots.map((_, i) => {
         const id = (team.starters || [])[i];
-        return id && id !== "0" ? String(id) : null;
+        return id && String(id) !== "0" ? String(id) : null;
       });
+      const canMove = o.canMove || (() => true);
+      const open = o.slots.map((_, i) => i).filter(i => !current[i] || canMove(current[i]));
+      const best = current.slice();
+      const picks = optimize(open.map(i => o.slots[i]), team.active.filter(canMove), o.fits, o.pts);
+      open.forEach((i, k) => { best[i] = picks[k]; });
       return { best, current, bestTotal: total(best), currentTotal: total(current), variance: sd(best), currentVariance: sd(current) };
     };
     const me = side(o.mine), them = side(o.theirs);
-
-    // Lineup changes: who to start that you aren't, and who they replace (biggest gains first).
-    const inBest = new Set(me.best.filter(Boolean)), inCur = new Set(me.current.filter(Boolean));
-    const start = [...inBest].filter((id) => !inCur.has(id)).sort((a, b) => o.pts(b) - o.pts(a));
-    const sit = [...inCur].filter((id) => !inBest.has(id)).sort((a, b) => o.pts(a) - o.pts(b));
     const empty = me.current.filter((id) => !id).length;
-    const changes = start.map((id, i) => ({ start: id, slot: o.slots[me.best.indexOf(id)], sit: sit[i] || null }));
+    // Describe actual changed slots, including positional moves and slots left empty.
+    const changes = me.best.flatMap((id, i) => id === me.current[i] ? [] : [
+      { start: id, slot: o.slots[i], index: i, sit: me.current[i] }
+    ]);
 
     // Win chance if both start their best, and if both keep the lineups set now.
     let winProb = null, winProbCurrent = null;
+    const chance = (edge, variance) => variance > 0 ? phi(edge / Math.sqrt(variance)) : edge > 0 ? 1 : edge < 0 ? 0 : 0.5;
     if (them) {
-      winProb = phi((me.bestTotal - them.bestTotal) / Math.sqrt(me.variance + them.variance || 1));
-      winProbCurrent = phi((me.currentTotal - them.currentTotal) / Math.sqrt(me.currentVariance + them.currentVariance || 1));
+      winProb = chance(me.bestTotal - them.bestTotal, me.variance + them.variance);
+      winProbCurrent = chance(me.currentTotal - them.currentTotal, me.currentVariance + them.currentVariance);
     }
     const rows = o.slots.map((slot, i) => ({ slot, mine: me.best[i], theirs: them ? them.best[i] : null }));
     return { me, them, changes, emptySlots: empty, winProb, winProbCurrent, rows };
   }
 
-  const api = { score, optimize, matchup, AVAILABLE, NFL_SLOTS };
+  const api = { score, optimize, matchup, nflSchedule, teamCode, AVAILABLE, NFL_SLOTS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.LineupEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

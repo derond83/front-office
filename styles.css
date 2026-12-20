@@ -551,3 +551,22 @@ details.fold[open] > summary { margin-bottom: 4px; }
 .nba-next summary, .nba-next button { min-height: 44px; }
 .nba-lock-status li { margin-block: .4rem; }
 @media (max-width: 480px) { .nba-posted strong { flex-basis: 100%; } }
+
+
+.nba-lock-board h3 { font-size: 1rem; }
+.nba-player-list { padding: 0; margin: .6rem 0; list-style: none; display: grid; gap: .5rem; }
+.nba-player-row { padding: .65rem; border: 1px solid var(--line); border-radius: .5rem; display: grid;
+  align-items: start; gap: .35rem .8rem; grid-template-columns: minmax(0,1fr) auto; min-width: 0; }
+.nba-player-row > button { justify-self: start; min-height: 44px; }
+.nba-subline { display: block; color: var(--muted); }
+.nba-status { justify-self: start; font-weight: 650; font-size: .85rem; border-radius: .4rem; padding: .2rem .45rem;
+  border: 1px solid var(--line); }
+.nba-status-lock { background: var(--good-bg); color: var(--good); }
+.nba-status-hold, .nba-status-wait { background: var(--warn-bg); color: var(--warn); }
+.nba-status-neutral { background: var(--bg); }
+.nba-lock-board details { margin-top: .6rem; }
+.nba-lock-board summary { min-height: 44px; }
+@media (max-width: 560px) {
+  .nba-player-row { grid-template-columns: minmax(0,1fr); }
+  .nba-player-row > button { max-width: 100%; }
+}

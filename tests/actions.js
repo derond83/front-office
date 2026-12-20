@@ -157,7 +157,7 @@ async function run() {
   }
   assert.match(lockEl.innerHTML, /Basketball: what to do in Sleeper/);
   assert.match(lockEl.innerHTML, /Sleeper score[\s\S]*You 0.0/);
-  assert.match(lockEl.innerHTML, /Open lineup details/);
+  assert.match(lockEl.innerHTML, /Lineup: all targets and past locks/);
   assert.match(lockEl.innerHTML, /How Lock-In works/);
   assert.doesNotMatch(lockEl.innerHTML, /Projected finish|All slots and bench/);
   assert.match(lockEl.innerHTML, /inferred from Sleeper/);
@@ -195,6 +195,11 @@ async function run() {
   assert.match(scripted, /Before his next tipoff/);
   assert.match(scripted, /Then set your starters[\s\S]*Start Start player in UTIL[\s\S]*before tipoff/);
   assert.match(scripted, /Already locked in Sleeper/);
+  assert.match(scripted, /Catch up on this week’s games/);
+  assert.match(scripted, /Record a past lock from Sleeper/);
+  assert.match(scripted, /data-gid="past"/);
+  assert.match(scripted, /Preview lock in G/);
+  assert.match(scripted, /Target[s]? /i);
   assert.doesNotMatch(scripted, /<Lock player>|<strong>Bench /);
   const later = Date.now() + 6 * 60_000;
   env.Date = class extends Date { static now() { return later; } };

@@ -643,7 +643,9 @@
         ...(out.theirs.open ? [`${team} needs ${out.theirs.open} more active roster spot${out.theirs.open === 1 ? "" : "s"}.`] : []),
         ...(out.mine.open || out.theirs.open ? ["No drops included; lineup estimates are before any cuts."] : []),
         ...(out.unpriced ? ["Other assets are not priced or ownership-verified; only the player portion is evaluated."] : []),
-        ...(out.balance?.youthRisk ? ["Long-term risk: this package exchanges valuable young players for older players."] : []),
+        ...(out.playerYouthRisk ? [out.unpriced
+          ? "Player-only long-term risk: you give up valuable young players for older players. Unpriced assets could change the overall deal."
+          : "Long-term risk: this package exchanges valuable young players for older players."] : []),
         ...(out.balance && !out.balance.allowed ? [(out.mine.open?"Before any cuts, this":"This")+" would not meet your dynasty recommendation rules: "+out.balance.reason+"."] : []),
         ...(out.reserve.length ? ["Incoming IR/taxi players count as active here; check reserve eligibility."] : []),
         ...(out.protected.length ? [`You selected protected player${out.protected.length === 1 ? "" : "s"}: ${out.protected.map(id=>info[id].name).join(", ")}.`] : []),

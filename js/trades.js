@@ -263,8 +263,11 @@
         }};
     });
     const market = o.metrics.find(m => m.market);
+    const unpriced = !!(other.give || other.get);
+    const playerPackageValued = market && give.length > 0 && get.length > 0 &&
+      give.concat(get).every(id => market.applies(id) && Number.isFinite(market.value(id)) && market.value(id) > 0);
     let fairness = null;
-    if (market && !other.give && !other.get && give.concat(get).every(id => market.applies(id) && Number.isFinite(market.value(id)) && market.value(id) > 0)) {
+    if (playerPackageValued && !unpriced) {
       const cfg = {...DEFAULTS,...o.options};
       const top = Math.max(1, ...o.me.all.concat(...o.partners.map(p => p.all)).filter(market.applies).map(id => market.value(id) || 0));
       const eff = ids => ids.reduce((sum,id) => sum + top * Math.pow(market.value(id)/top,cfg.premium),0);
@@ -272,12 +275,15 @@
       fairness = { gap, within: gap <= cfg.tolerance, favors: b > a ? "you" : a > b ? "them" : "neither" };
     }
     const marketRow=rows.find(r=>r.market);
-    const balance=market && fairness && o.balance && marketRow?.mine
+    const playerBalance=playerPackageValued && o.balance && marketRow?.mine
       ? horizonBalance({...o.balance,value:id=>market.applies(id)?market.value(id)??0:0},
           {give,get,before:mine.before,after:mine.after,top:Math.max(1,...o.me.all.concat(...o.partners.map(p=>p.all)).filter(market.applies).map(id=>market.value(id)||0)),
             dynastyGain:marketRow.mine.delta},o.options)
       : null;
-    return {give,get,mine,theirs,rows,fairness,balance,unpriced:!!(other.give || other.get),protected:give.filter(o.protected),
+    // Keep a known player-only risk visible even when other assets are unpriced.
+    // Never expose a whole-offer recommendation or fairness judgment for a partial package.
+    const balance = unpriced ? null : playerBalance;
+    return {give,get,mine,theirs,rows,fairness,balance,playerYouthRisk:!!playerBalance?.youthRisk,unpriced,protected:give.filter(o.protected),
       reserve:give.filter(id => !o.me.active.includes(id)).concat(get.filter(id => !partner.active.includes(id)))};
   }
 

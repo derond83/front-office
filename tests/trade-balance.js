@@ -28,4 +28,23 @@ now.star=noGain;
 assert.ok(check(["prime1","prime2"],["upgrade"]).allowed,"a better market package need not pay a dynasty tax");
 const weaken=check(["star"],["prime1","prime2"],{gain:-500,capacity:4});
 assert.equal(weaken.allowed,false,"shallow league does not turn an elite starter into worse starters for small raw gain");
+// Manual trade analyzer: adding an unpriced pick or FAAB must not hide a
+// known youth risk or turn the incomplete package into an endorsement.
+const roster=(id,all)=>({id,all,active:all,limit:5});
+const market={key:"market",market:true,applies:()=>true,value:id=>vals[id],
+  lineup:ids=>({total:ids.map(id=>vals[id]||0).sort((a,b)=>b-a).slice(0,2).reduce((a,b)=>a+b,0)})};
+const model={me:roster(1,["y1","y2","bench"]),partners:[roster(2,["old","star","upgrade"])],
+  balance:config(),protected:()=>false,metrics:[market]};
+const plain=T.evaluate(model,2,["y1","y2"],["old"]);
+assert.ok(plain.playerYouthRisk && plain.balance.youthRisk && !plain.balance.allowed && plain.fairness);
+for(const other of [{get:"2027 first"},{give:"$10 FAAB"},{get:"2027 first",give:"$10 FAAB"}]){
+  const partial=T.evaluate(model,2,["y1","y2"],["old"],other);
+  assert.equal(partial.playerYouthRisk,true);
+  assert.equal(partial.fairness,null);
+  assert.equal(partial.balance,null);
+  assert.equal(partial.unpriced,true);
+  assert.deepEqual(partial.rows,plain.rows,"prices of known players unchanged");
+}
+assert.equal(T.evaluate(model,2,["y1"],[],{get:"2027 first"}).playerYouthRisk,false);
+assert.equal(T.evaluate(model,2,["y1","y2"],["star"],{get:"$5 FAAB"}).playerYouthRisk,false);
 console.log("Dynasty trade balance guardrails passed");

@@ -120,6 +120,37 @@ assert.equal(injured.today.startNow.length, 0, "do not recommend a confirmed out
   assert.equal(recorded.nextTargets.bench, undefined, "a recorded lock consumes the slot");
 }
 
+// An interchangeable pair of open positions is still scarce if two better
+// players can use them tomorrow. The old per-slot simulation banked the
+// 22-point game tonight, lowering the other player's target to about 21.
+{
+  const future = (pts, date) => ({ date, state: "upcoming", proj: pts });
+  const players = {
+    starter: { slot: 0, hist: Array(10).fill(34), games: [
+      { date: "2026-12-25", state: "done", pts: 21.7, lineupEligible: true },
+      future(34, "2026-12-27"),
+    ] },
+    other: { slot: 1, hist: Array(10).fill(22), games: [future(22, "2026-12-26")] },
+    bench: { slot: null, hist: Array(10).fill(38), games: [future(38, "2026-12-27")] },
+  };
+  const input = { slots: ["F", "F"], fits: () => true, today: "2026-12-26",
+    players, goal: "points", cfg: { runs: 4000 } };
+  const pair = LockIn.plan(input);
+  const d = pair.decisions.find(d => d.pid === "starter");
+  assert.equal(d.rec, "hold", "do not bank 21.7 at the expense of two better future players");
+  assert.ok(d.lockAt >= 32.3 && d.lockAt < 34, "target accounts for the second-best feasible future game");
+  assert.ok(pair.projected.total > 66, "the simulated policy waits for the two better games");
+  const spare = LockIn.plan({ ...input, slots: ["F", "F", "UTIL"], players: {
+    ...players, starter: { ...players.starter, games: [players.starter.games[0]] },
+  } });
+  assert.equal(spare.decisions[0].rec, "lock", "bank a final game if the two future players can still fit");
+  const last = LockIn.plan({ ...input, slots: ["F"], players: {
+    starter: players.starter, bench: players.bench,
+  } });
+  assert.equal(last.decisions[0].rec, "hold");
+  assert.ok(last.decisions[0].lockAt >= 36.1, "the only open slot is worth the stronger bench player's continuation");
+}
+
 // A flexible leader must not crowd a specialist out of the simulated lineup.
 {
   const end = "2026-12-20";

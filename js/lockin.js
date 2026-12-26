@@ -133,6 +133,36 @@
     const R = cfg.runs, rand = rng(cfg.seed);
     const draws = Array.from({ length: R }, () => ids.map((id) => info[id].dists.map((d) => sample(d, rand()))));
 
+    // Value a feasible set of remaining players together, not each slot in isolation.
+    // Holding each selected player in a distinct eligible slot makes his own
+    // optimal-stopping value attainable without double-counting flexible players.
+    // Cache because many simulation paths encounter the same open slots, players,
+    // and remaining games. A future player may have several chances at a score.
+    const futureCache = new Map();
+    function futureValue(open, gone, k, omitPlayer = -1, omitSlot = -1) {
+      const key = open.map((v, i) => v && i !== omitSlot ? 1 : 0).join("") + ":" +
+        gone.map((v, p) => v || p === omitPlayer ? 1 : 0).join("") + ":" + k.join(",");
+      if (futureCache.has(key)) return futureCache.get(key);
+      const order = ids.map((id, p) => ({ p, value: info[id].holdFrom[k[p]] ?? 0 }))
+        .filter(({ p, value }) => !gone[p] && p !== omitPlayer && value > 0)
+        .sort((a, b) => b.value - a.value);
+      const assigned = new Array(S).fill(-1);
+      const place = (p, seen) => {
+        for (const i of narrowFirst) {
+          if (!open[i] || i === omitSlot || !fitsIx[p][i] || seen[i]) continue;
+          seen[i] = true;
+          if (assigned[i] < 0 || place(assigned[i], seen)) { assigned[i] = p; return true; }
+        }
+        return false;
+      };
+      let value = 0;
+      for (const item of order) if (place(item.p, new Array(S).fill(false))) value += item.value;
+      if (futureCache.size < 20000) futureCache.set(key, value);
+      return value;
+    }
+    const futureCost = (p, slot, open, gone, k) => Math.max(0,
+      futureValue(open, gone, k) - futureValue(open, gone, k, p, slot));
+
     /**
      * Expected rest-of-week points from the open slots under the policy, for one variant:
      *   drop: pid        he doesn't lock his finished game (hold)
@@ -154,14 +184,6 @@
       const tIx = v.tonight ? ix[v.tonight.pid] : -1;
       const tDay = v.tonight?.day ?? 0;
       const seenGame = [];
-      const onlyOpen = (p, open) => {
-        let slot = -1;
-        for (let i = 0; i < S; i++) if (open[i] && fitsIx[p][i]) {
-          if (slot !== -1) return -1;
-          slot = i;
-        }
-        return slot;
-      };
       for (let r = 0; r < R; r++) {
         const open = open0.slice(), gone = removed0.slice();
         const cand = ids.map((id, p) => (info[id].candidate && !gone[p] && id !== v.drop ? info[id].candidate.pts : null));
@@ -188,13 +210,10 @@
           for (const p of order) {
             const h = info[ids[p]].holdFrom[k[p]];
             const slot = last.findIndex((row, i) => open[i] && row?.[0] === p);
-            // A bench player with only one legal open slot may be worth more there.
-            // Protect it only when his next usable game has real expected value.
-            const scarce = slot < 0 ? 0 : benchWithGames.reduce((value, id) => {
-              const q = ix[id];
-              return !gone[q] && onlyOpen(q, open) === slot ? Math.max(value, info[id].holdFrom[k[q]] ?? 0) : value;
-            }, 0);
-            if (cand[p] >= scarce && (h == null || cand[p] >= h)) {
+            // Two interchangeable slots can still be scarce when two better
+            // players are coming. Compare the whole eligible future lineup.
+            const opportunity = slot < 0 ? Infinity : futureCost(p, slot, open, gone, k);
+            if (cand[p] >= opportunity - 1e-8 && (h == null || cand[p] >= h)) {
               const i = lockInto(p); if (i >= 0) total += cand[p];
             }
           }
@@ -345,8 +364,20 @@
           }
         }
       }
-      const target = benchAlternative || benchPressure ? Math.max(winTarget, byPoints + cushion) : winTarget;
-      const lockAt = scoreToLock(target);
+      // The simulation is a heuristic, not proof of the best possible plan.
+      // Don't let a low simulated marginal target undercut an attainable
+      // alternative lineup of future games. Keep the user's cushion for ordinary
+      // decisions, but not when it would sacrifice an available better bench option.
+      const open = o.slots.map((_, i) => openIdx.includes(i) && !(i in forced));
+      const gone = ids.map(q => Object.values(forced).includes(q));
+      const floor = futureCost(ix[id], lockSlot, open, gone, new Array(P).fill(0));
+      if (floor > (p.hold ?? 0) + 0.25 && floor > x + 0.25) benchPressure = true;
+      const protect = benchAlternative || benchPressure;
+      // In win mode, taking a safe score rather than chasing upside is
+      // legitimate with a lead. Preserve that choice unless it sacrifices a
+      // better competing lineup option. Points mode always protects the floor.
+      const target = Math.max(goal === "points" || protect ? floor : 0, protect ? Math.max(winTarget, byPoints + cushion) : winTarget);
+      const lockAt = Math.max(scoreToLock(target), protect ? scoreToLock(floor + cushion) : 0);
       const own = p.hold == null || x >= p.hold ? "lock" : "hold";
       const rec = x + 1e-8 >= lockAt ? "lock" : "hold";
       const close = rec === "lock" && x < target;
